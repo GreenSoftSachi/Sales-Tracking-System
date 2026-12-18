@@ -10,10 +10,11 @@ create extension if not exists "pgcrypto";
 create table if not exists public.reps (
   id uuid primary key default gen_random_uuid(),
   auth_user_id uuid unique references auth.users(id) on delete set null,
-  employee_code text unique not null,
+  employee_code text unique not null, -- ETF Number (e.g. 4521 or REP-001)
   full_name text not null,
   phone text,
   email text,
+  pin text,
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
@@ -140,8 +141,19 @@ begin
     raise exception 'Invalid or inactive Shop QR Code';
   end if;
 
-  -- Calculate distance if dealer has registered GPS coordinates
-  if v_dealer.latitude is not null and v_dealer.longitude is not null then
+  -- Calculate distance if dealer has registered GPS coordinates.
+  -- If dealer has NO GPS coordinates yet, auto-capture them from this first scan!
+  if v_dealer.latitude is null or v_dealer.longitude is null then
+    update public.dealers
+    set latitude = p_latitude,
+        longitude = p_longitude
+    where id = v_dealer.id;
+
+    v_dealer.latitude := p_latitude;
+    v_dealer.longitude := p_longitude;
+    v_distance_m := 0;
+    v_within_geofence := true;
+  else
     v_distance_m := public.haversine_distance_m(
       p_latitude, p_longitude,
       v_dealer.latitude, v_dealer.longitude
@@ -275,6 +287,9 @@ create policy "Allow all access to rep_locations" on public.rep_locations for al
 -- ============================================================================
 alter publication supabase_realtime add table public.scans;
 alter publication supabase_realtime add table public.rep_locations;
+
+-- Ensure pin column exists if upgrading an existing database
+alter table public.reps add column if not exists pin text;
 
 -- ============================================================================
 -- SAMPLE SEED DATA (Optional - helps you test immediately)

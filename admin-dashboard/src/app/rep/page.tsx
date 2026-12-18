@@ -53,8 +53,13 @@ function haversineMeters(
 
 export default function RepMobileWebPage() {
   const [rep, setRep] = useState<Rep | null>(null);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [empCodeInput, setEmpCodeInput] = useState("");
+  const [pinInput, setPinInput] = useState("");
+  const [fullNameInput, setFullNameInput] = useState("");
+  const [phoneInput, setPhoneInput] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [signupSuccess, setSignupSuccess] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [checkType, setCheckType] = useState<"check_in" | "check_out">("check_in");
@@ -276,6 +281,7 @@ export default function RepMobileWebPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = empCodeInput.trim().toUpperCase();
+    const pin = pinInput.trim();
     if (!code) return;
     if (!isSupabaseConfigured) {
       setLoginError("Supabase is not configured.");
@@ -284,18 +290,55 @@ export default function RepMobileWebPage() {
 
     setLoggingIn(true);
     setLoginError("");
+    setSignupSuccess("");
+
+    if (authMode === "signup") {
+      if (!fullNameInput.trim() || !pin) {
+        setLoggingIn(false);
+        setLoginError("Please enter Full Name, ETF Number, and 4-digit PIN.");
+        return;
+      }
+      const { error } = await supabase.from("reps").insert({
+        employee_code: code,
+        full_name: fullNameInput.trim(),
+        phone: phoneInput.trim() || null,
+        pin,
+        is_active: false, // Pending Admin approval
+      });
+      setLoggingIn(false);
+      if (error) {
+        setLoginError(
+          error.message.includes("duplicate")
+            ? "This ETF Number is already registered."
+            : error.message
+        );
+        return;
+      }
+      setAuthMode("signin");
+      setSignupSuccess(
+        `Registered! ETF ${code} is pending Admin approval in the Dashboard.`
+      );
+      return;
+    }
 
     const { data, error } = await supabase
       .from("reps")
       .select("*")
       .eq("employee_code", code)
-      .eq("is_active", true)
       .maybeSingle();
 
     setLoggingIn(false);
 
     if (error || !data) {
-      setLoginError("Invalid or inactive Employee Code (e.g. REP-001).");
+      setLoginError("ETF Number not found. Please Sign Up first.");
+      return;
+    }
+    if (!data.is_active) {
+      setLoginError("Account pending Admin approval. Contact your manager.");
+      return;
+    }
+    if (data.pin && data.pin !== pin) {
+      setLoginError("Incorrect PIN.");
       return;
     }
 
@@ -569,19 +612,99 @@ export default function RepMobileWebPage() {
             </div>
           </div>
 
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("signin");
+                setLoginError("");
+              }}
+              className={`py-2 rounded-lg text-xs font-semibold ${
+                authMode === "signin"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600"
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("signup");
+                setLoginError("");
+                setSignupSuccess("");
+              }}
+              className={`py-2 rounded-lg text-xs font-semibold ${
+                authMode === "signup"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600"
+              }`}
+            >
+              New Rep Sign Up
+            </button>
+          </div>
+
+          {authMode === "signup" && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Full Name *
+                </label>
+                <input
+                  required
+                  placeholder="Kasun Perera"
+                  value={fullNameInput}
+                  onChange={(e) => setFullNameInput(e.target.value)}
+                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Phone Number
+                </label>
+                <input
+                  placeholder="0771234567"
+                  value={phoneInput}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm"
+                />
+              </div>
+            </>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
-              Employee Code
+              ETF Number *
             </label>
             <input
               required
-              placeholder="REP-001"
+              placeholder="e.g. 4521"
               value={empCodeInput}
               onChange={(e) => setEmpCodeInput(e.target.value)}
               className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm uppercase"
             />
           </div>
 
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              PIN {authMode === "signup" ? "*" : "(if set)"}
+            </label>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="4-digit PIN"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm"
+            />
+          </div>
+
+          {signupSuccess && (
+            <p className="text-xs text-emerald-700 font-medium bg-emerald-50 p-2.5 rounded-lg">
+              {signupSuccess}
+            </p>
+          )}
           {loginError && (
             <p className="text-xs text-rose-600 font-medium">{loginError}</p>
           )}
@@ -591,7 +714,11 @@ export default function RepMobileWebPage() {
             disabled={loggingIn}
             className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
           >
-            {loggingIn ? "Signing In..." : "Sign In"}
+            {loggingIn
+              ? "Please wait..."
+              : authMode === "signup"
+              ? "Register Rep"
+              : "Sign In"}
           </button>
         </form>
       </div>

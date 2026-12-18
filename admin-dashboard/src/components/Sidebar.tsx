@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, FileSpreadsheet, MapPin, QrCode, Users } from "lucide-react";
+import { Activity, FileSpreadsheet, LogOut, MapPin, QrCode, Users } from "lucide-react";
 
 const navItems = [
   { href: "/", label: "Live Monitor", icon: Activity },
@@ -51,11 +51,22 @@ export function Sidebar() {
         })}
       </nav>
 
-      <div className="hidden md:block mt-auto p-4 border-t border-slate-800 text-xs text-slate-400">
+      <div className="hidden md:flex mt-auto p-4 border-t border-slate-800 items-center justify-between text-xs text-slate-400">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Realtime Sync Ready</span>
+          <span>Realtime Ready</span>
         </div>
+        <button
+          onClick={async () => {
+            await fetch("/api/admin-auth", { method: "DELETE" });
+            window.location.reload();
+          }}
+          className="inline-flex items-center gap-1 text-slate-400 hover:text-white"
+          title="Lock Dashboard"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          Lock
+        </button>
       </div>
     </aside>
   );

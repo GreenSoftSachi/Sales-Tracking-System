@@ -11,33 +11,87 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  bool _isSignUp = false;
+  final _nameController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _codeController = TextEditingController();
+  final _pinController = TextEditingController();
+
   bool _loading = false;
   String? _error;
+  String? _success;
 
-  Future<void> _login() async {
+  Future<void> _submit() async {
     final code = _codeController.text.trim().toUpperCase();
+    final pin = _pinController.text.trim();
+
     if (code.isEmpty) {
-      setState(() => _error = 'Please enter your Employee Code (e.g. REP-001)');
+      setState(() => _error = 'Please enter your ETF Number (e.g. 4521)');
       return;
     }
 
     setState(() {
       _loading = true;
       _error = null;
+      _success = null;
     });
 
     try {
+      if (_isSignUp) {
+        final name = _nameController.text.trim();
+        if (name.isEmpty || pin.isEmpty) {
+          setState(() {
+            _error = 'Please enter Full Name, ETF Number, and 4-digit PIN.';
+            _loading = false;
+          });
+          return;
+        }
+
+        await Supabase.instance.client.from('reps').insert({
+          'employee_code': code,
+          'full_name': name,
+          'phone': _phoneController.text.trim().isEmpty
+              ? null
+              : _phoneController.text.trim(),
+          'pin': pin,
+          'is_active': false, // Pending Admin Approval
+        });
+
+        setState(() {
+          _isSignUp = false;
+          _loading = false;
+          _success =
+              'Registered! ETF $code is pending Admin approval in the Dashboard.';
+        });
+        return;
+      }
+
       final res = await Supabase.instance.client
           .from('reps')
           .select()
           .eq('employee_code', code)
-          .eq('is_active', true)
           .maybeSingle();
 
       if (res == null) {
         setState(() {
-          _error = 'Invalid or inactive Employee Code.';
+          _error = 'ETF Number not found. Please Sign Up first.';
+          _loading = false;
+        });
+        return;
+      }
+
+      if (res['is_active'] != true) {
+        setState(() {
+          _error = 'Account pending Admin approval. Contact your manager.';
+          _loading = false;
+        });
+        return;
+      }
+
+      final savedPin = res['pin'] as String?;
+      if (savedPin != null && savedPin.isNotEmpty && savedPin != pin) {
+        setState(() {
+          _error = 'Incorrect PIN.';
           _loading = false;
         });
         return;
@@ -60,7 +114,9 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     } catch (e) {
       setState(() {
-        _error = 'Connection error: $e';
+        _error = e.toString().contains('duplicate')
+            ? 'This ETF Number is already registered.'
+            : 'Connection error: $e';
         _loading = false;
       });
     }
@@ -97,7 +153,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         color: Color(0xFF059669),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     const Text(
                       'FieldTrack Rep',
                       style: TextStyle(
@@ -105,24 +161,83 @@ class _LoginScreenState extends State<LoginScreen> {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Enter your Sales Rep Employee Code to start',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                    const SizedBox(height: 16),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: false, label: Text('Sign In')),
+                        ButtonSegment(value: true, label: Text('New Rep Sign Up')),
+                      ],
+                      selected: {_isSignUp},
+                      onSelectionChanged: (v) {
+                        setState(() {
+                          _isSignUp = v.first;
+                          _error = null;
+                          _success = null;
+                        });
+                      },
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 18),
+                    if (_isSignUp) ...[
+                      TextField(
+                        controller: _nameController,
+                        decoration: InputDecoration(
+                          labelText: 'Full Name *',
+                          hintText: 'Kasun Perera',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone,
+                        decoration: InputDecoration(
+                          labelText: 'Phone Number',
+                          hintText: '0771234567',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     TextField(
                       controller: _codeController,
                       textCapitalization: TextCapitalization.characters,
                       decoration: InputDecoration(
-                        labelText: 'Employee Code',
-                        hintText: 'REP-001',
+                        labelText: 'ETF Number *',
+                        hintText: 'e.g. 4521',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _pinController,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      decoration: InputDecoration(
+                        labelText: _isSignUp ? '4-Digit PIN *' : 'PIN (if set)',
+                        counterText: '',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    if (_success != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _success!,
+                        style: const TextStyle(
+                          color: Color(0xFF059669),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                     if (_error != null) ...[
                       const SizedBox(height: 12),
                       Text(
@@ -135,7 +250,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       width: double.infinity,
                       height: 48,
                       child: FilledButton(
-                        onPressed: _loading ? null : _login,
+                        onPressed: _loading ? null : _submit,
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFF0F172A),
                           shape: RoundedRectangleBorder(
@@ -151,7 +266,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   color: Colors.white,
                                 ),
                               )
-                            : const Text('Sign In'),
+                            : Text(_isSignUp ? 'Register Rep' : 'Sign In'),
                       ),
                     ),
                   ],

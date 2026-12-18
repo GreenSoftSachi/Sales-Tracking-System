@@ -83,11 +83,11 @@ export default function RepsPage() {
         >
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
-              Employee Code *
+              ETF Number *
             </label>
             <input
               required
-              placeholder="REP-003"
+              placeholder="4521"
               value={form.employee_code}
               onChange={(e) =>
                 setForm({ ...form, employee_code: e.target.value })
@@ -154,7 +154,7 @@ export default function RepsPage() {
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
               <tr>
-                <th className="px-4 py-3">Code</th>
+                <th className="px-4 py-3">ETF No</th>
                 <th className="px-4 py-3">Full Name</th>
                 <th className="px-4 py-3">Phone</th>
                 <th className="px-4 py-3">Email</th>
@@ -179,8 +179,8 @@ export default function RepsPage() {
                         <UserCheck className="w-3 h-3" /> Active
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
-                        <UserX className="w-3 h-3" /> Inactive
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+                        <UserX className="w-3 h-3" /> Pending / Inactive
                       </span>
                     )}
                   </td>
@@ -189,7 +189,7 @@ export default function RepsPage() {
                       onClick={() => toggleActive(r)}
                       className="text-xs font-medium text-blue-600 hover:underline"
                     >
-                      {r.is_active ? "Deactivate" : "Activate"}
+                      {r.is_active ? "Deactivate" : "Approve / Activate"}
                     </button>
                   </td>
                 </tr>

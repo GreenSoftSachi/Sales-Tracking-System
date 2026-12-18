@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AdminGuard } from "@/components/AdminGuard";
 import { Sidebar } from "@/components/Sidebar";
 import "./globals.css";
 
@@ -15,8 +16,10 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-screen flex flex-col md:flex-row">
-        <Sidebar />
-        <main className="flex-1 p-4 md:p-6 overflow-y-auto">{children}</main>
+        <AdminGuard>
+          <Sidebar />
+          <main className="flex-1 p-4 md:p-6 overflow-y-auto">{children}</main>
+        </AdminGuard>
       </body>
     </html>
   );
