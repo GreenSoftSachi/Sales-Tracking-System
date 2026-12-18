@@ -100,7 +100,17 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             'Status: ${within ? 'Within Geofence ✅' : 'Out of Range ⚠️'}',
         isError: false,
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        Navigator.of(context).pop({
+          'shop_name': res['shop_name'],
+          'dealer_code': res['dealer_code'],
+          'qr_token': res['qr_token'] ?? code.trim(),
+          'anchor_lat': res['shop_latitude'] ?? pos.latitude,
+          'anchor_lng': res['shop_longitude'] ?? pos.longitude,
+          'radius_m': res['geofence_radius_m'] ?? 25,
+          'check_type': widget.checkType,
+        });
+      }
     } catch (e) {
       // If offline / network error, save to offline queue
       if (e.toString().contains('SocketException') ||
@@ -116,7 +126,18 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
               'No internet connection. Your QR scan & GPS location were saved and will sync automatically when signal returns.',
           isError: false,
         );
-        if (mounted) Navigator.of(context).pop();
+        if (mounted) {
+          Navigator.of(context).pop({
+            'shop_name': code.trim(),
+            'dealer_code': 'OFFLINE',
+            'qr_token': code.trim(),
+            'anchor_lat': pos.latitude,
+            'anchor_lng': pos.longitude,
+            'radius_m': 25,
+            'check_type': widget.checkType,
+            'offline': true,
+          });
+        }
       } else {
         if (!mounted) return;
         await _showDialog(

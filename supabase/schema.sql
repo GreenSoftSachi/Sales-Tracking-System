@@ -28,7 +28,7 @@ create table if not exists public.dealers (
   address text,
   latitude double precision,
   longitude double precision,
-  geofence_radius_m integer not null default 100,
+  geofence_radius_m integer not null default 25,
   qr_token text unique not null default encode(gen_random_bytes(12), 'hex'),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
@@ -149,6 +149,51 @@ begin
     v_within_geofence := (v_distance_m <= v_dealer.geofence_radius_m);
   end if;
 
+  -- If rep is checking into a new shop while still checked into a previous shop,
+  -- automatically check out of the previous shop first!
+  if coalesce(p_check_type, 'check_in') = 'check_in' then
+    declare
+      v_last_scan public.scans%rowtype;
+    begin
+      select * into v_last_scan
+      from public.scans
+      where rep_id = v_rep.id
+      order by scanned_at desc
+      limit 1;
+
+      if found and v_last_scan.check_type = 'check_in' and v_last_scan.dealer_id <> v_dealer.id then
+        insert into public.scans (
+          rep_id,
+          dealer_id,
+          check_type,
+          offline_recorded_at,
+          latitude,
+          longitude,
+          accuracy_m,
+          distance_m,
+          is_within_geofence,
+          is_mock_location,
+          device_info,
+          notes
+        )
+        values (
+          v_rep.id,
+          v_last_scan.dealer_id,
+          'check_out',
+          p_offline_recorded_at,
+          p_latitude,
+          p_longitude,
+          p_accuracy_m,
+          null,
+          true,
+          coalesce(p_is_mock_location, false),
+          p_device_info,
+          'Auto check-out: switched to ' || v_dealer.shop_name
+        );
+      end if;
+    end;
+  end if;
+
   -- Insert scan using server timestamp
   insert into public.scans (
     rep_id,
@@ -198,6 +243,10 @@ begin
     'dealer_code', v_dealer.dealer_code,
     'shop_name', v_dealer.shop_name,
     'owner_name', v_dealer.owner_name,
+    'qr_token', v_dealer.qr_token,
+    'shop_latitude', v_dealer.latitude,
+    'shop_longitude', v_dealer.longitude,
+    'geofence_radius_m', v_dealer.geofence_radius_m,
     'distance_m', v_distance_m,
     'is_within_geofence', v_within_geofence,
     'is_mock_location', coalesce(p_is_mock_location, false)

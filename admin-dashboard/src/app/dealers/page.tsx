@@ -20,7 +20,7 @@ export default function DealersPage() {
     address: "",
     latitude: "",
     longitude: "",
-    geofence_radius_m: "100",
+    geofence_radius_m: "25",
   });
 
   const loadDealers = useCallback(async () => {
@@ -57,7 +57,7 @@ export default function DealersPage() {
       address: form.address.trim() || null,
       latitude: form.latitude ? parseFloat(form.latitude) : null,
       longitude: form.longitude ? parseFloat(form.longitude) : null,
-      geofence_radius_m: parseInt(form.geofence_radius_m, 10) || 100,
+      geofence_radius_m: parseInt(form.geofence_radius_m, 10) || 25,
     });
 
     if (error) {
@@ -73,7 +73,7 @@ export default function DealersPage() {
       address: "",
       latitude: "",
       longitude: "",
-      geofence_radius_m: "100",
+      geofence_radius_m: "25",
     });
     setShowForm(false);
     loadDealers();

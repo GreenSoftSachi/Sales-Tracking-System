@@ -2,12 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
+  CloudOff,
   LogOut,
   MapPin,
   Navigation,
   QrCode,
   RefreshCw,
+  ShieldAlert,
+  Store,
   XCircle,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
@@ -17,6 +21,34 @@ interface ScanFeedback {
   ok: boolean;
   title: string;
   details: string;
+}
+
+interface ActiveVisit {
+  shop_name: string;
+  dealer_code: string;
+  qr_token: string;
+  anchor_lat: number;
+  anchor_lng: number;
+  radius_m: number;
+  checked_in_at: string;
+}
+
+const OFFLINE_QUEUE_KEY = "fieldtrack_offline_queue";
+
+function haversineMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 export default function RepMobileWebPage() {
@@ -31,7 +63,59 @@ export default function RepMobileWebPage() {
   const [feedback, setFeedback] = useState<ScanFeedback | null>(null);
   const [lastPing, setLastPing] = useState<string | null>(null);
 
+  const [activeVisit, setActiveVisit] = useState<ActiveVisit | null>(null);
+  const [liveDistanceM, setLiveDistanceM] = useState<number | null>(null);
+  const [gpsEnabled, setGpsEnabled] = useState<boolean>(true);
+  const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
+  const [offlineCount, setOfflineCount] = useState<number>(0);
+
   const scannerRef = useRef<unknown>(null);
+  const watchIdRef = useRef<number | null>(null);
+  const autoCheckoutTriggeredRef = useRef(false);
+
+  const loadOfflineCount = useCallback(() => {
+    try {
+      const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+      const list = raw ? (JSON.parse(raw) as unknown[]) : [];
+      setOfflineCount(list.length);
+    } catch {
+      setOfflineCount(0);
+    }
+  }, []);
+
+  const syncOfflineQueue = useCallback(async () => {
+    try {
+      const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+      if (!raw) return;
+      const queue = JSON.parse(raw) as Record<string, unknown>[];
+      if (queue.length === 0) return;
+
+      const remaining: Record<string, unknown>[] = [];
+      let synced = 0;
+
+      for (const item of queue) {
+        const { error } = await supabase.rpc("record_qr_scan", item);
+        if (error) {
+          remaining.push(item);
+        } else {
+          synced++;
+        }
+      }
+
+      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
+      setOfflineCount(remaining.length);
+
+      if (synced > 0) {
+        setFeedback({
+          ok: true,
+          title: `Synced ${synced} Offline Scan(s)`,
+          details: "Saved offline visits have been uploaded to the live dashboard.",
+        });
+      }
+    } catch {
+      // ignore if still offline
+    }
+  }, []);
 
   useEffect(() => {
     const saved = localStorage.getItem("fieldtrack_rep");
@@ -42,7 +126,21 @@ export default function RepMobileWebPage() {
         localStorage.removeItem("fieldtrack_rep");
       }
     }
-  }, []);
+    const savedVisit = localStorage.getItem("fieldtrack_active_visit");
+    if (savedVisit) {
+      try {
+        setActiveVisit(JSON.parse(savedVisit) as ActiveVisit);
+      } catch {
+        localStorage.removeItem("fieldtrack_active_visit");
+      }
+    }
+    loadOfflineCount();
+    syncOfflineQueue();
+
+    const handleOnline = () => syncOfflineQueue();
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [loadOfflineCount, syncOfflineQueue]);
 
   const stopScanner = useCallback(async () => {
     const instance = scannerRef.current as {
@@ -54,18 +152,126 @@ export default function RepMobileWebPage() {
         await instance.stop();
         instance.clear?.();
       } catch {
-        // ignore if already stopped
+        // ignore
       }
     }
     scannerRef.current = null;
     setScanning(false);
   }, []);
 
+  const clearGeoWatch = useCallback(() => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       stopScanner();
+      clearGeoWatch();
     };
-  }, [stopScanner]);
+  }, [stopScanner, clearGeoWatch]);
+
+  const enqueueOffline = (payload: Record<string, unknown>) => {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    const list = raw ? (JSON.parse(raw) as Record<string, unknown>[]) : [];
+    list.push(payload);
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(list));
+    setOfflineCount(list.length);
+  };
+
+  // Continuous GPS-Always-ON & 25m Auto-Exit Monitor
+  useEffect(() => {
+    clearGeoWatch();
+    if (!rep) return;
+
+    if (!navigator.geolocation) {
+      setGpsEnabled(false);
+      setGpsErrorMsg("GPS/Location is not supported by this browser.");
+      return;
+    }
+
+    autoCheckoutTriggeredRef.current = false;
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        setGpsEnabled(true);
+        setGpsErrorMsg(null);
+
+        if (!activeVisit) {
+          setLiveDistanceM(null);
+          return;
+        }
+
+        const dist = haversineMeters(
+          activeVisit.anchor_lat,
+          activeVisit.anchor_lng,
+          pos.coords.latitude,
+          pos.coords.longitude
+        );
+        setLiveDistanceM(Math.round(dist));
+
+        if (dist > activeVisit.radius_m && !autoCheckoutTriggeredRef.current) {
+          autoCheckoutTriggeredRef.current = true;
+
+          const exitPayload = {
+            p_qr_token: activeVisit.qr_token,
+            p_rep_id: rep.id,
+            p_latitude: pos.coords.latitude,
+            p_longitude: pos.coords.longitude,
+            p_accuracy_m: pos.coords.accuracy,
+            p_is_mock_location: false,
+            p_check_type: "check_out",
+            p_device_info: "mobile-web-auto-exit",
+            p_notes: `Auto exited shop (${Math.round(dist)}m > ${activeVisit.radius_m}m)`,
+          };
+
+          if (navigator.onLine) {
+            const { error } = await supabase.rpc("record_qr_scan", exitPayload);
+            if (error) {
+              enqueueOffline({
+                ...exitPayload,
+                p_offline_recorded_at: new Date().toISOString(),
+              });
+            }
+          } else {
+            enqueueOffline({
+              ...exitPayload,
+              p_offline_recorded_at: new Date().toISOString(),
+            });
+          }
+
+          localStorage.removeItem("fieldtrack_active_visit");
+          setActiveVisit(null);
+          setLiveDistanceM(null);
+
+          if (navigator.vibrate) {
+            navigator.vibrate([250, 100, 250]);
+          }
+
+          setFeedback({
+            ok: false,
+            title: `Exited Shop: ${activeVisit.shop_name}`,
+            details: `Moved ${Math.round(dist)}m away (limit ${activeVisit.radius_m}m). Auto Check-Out recorded at ${new Date().toLocaleTimeString()}.`,
+          });
+        }
+      },
+      (err) => {
+        setGpsEnabled(false);
+        setGpsErrorMsg(
+          err.code === 1
+            ? "Location permission denied. Enable Location in browser settings."
+            : "GPS signal is OFF. Please turn ON your phone's Location/GPS."
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+    );
+
+    return () => {
+      clearGeoWatch();
+    };
+  }, [rep, activeVisit, clearGeoWatch]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,8 +305,11 @@ export default function RepMobileWebPage() {
 
   const handleLogout = () => {
     stopScanner();
+    clearGeoWatch();
     localStorage.removeItem("fieldtrack_rep");
+    localStorage.removeItem("fieldtrack_active_visit");
     setRep(null);
+    setActiveVisit(null);
     setFeedback(null);
   };
 
@@ -125,8 +334,12 @@ export default function RepMobileWebPage() {
 
     try {
       const pos = await getGpsPosition();
-      const { data, error } = await supabase.rpc("record_qr_scan", {
-        p_qr_token: qrToken.trim(),
+      setGpsEnabled(true);
+      setGpsErrorMsg(null);
+
+      const cleanToken = qrToken.trim();
+      const payload: Record<string, unknown> = {
+        p_qr_token: cleanToken,
         p_rep_id: rep.id,
         p_latitude: pos.coords.latitude,
         p_longitude: pos.coords.longitude,
@@ -134,26 +347,113 @@ export default function RepMobileWebPage() {
         p_is_mock_location: false,
         p_check_type: checkType,
         p_device_info: "mobile-web",
-      });
+      };
 
+      // Offline mode: queue checkout of previous shop (if switching) + new scan
+      if (!navigator.onLine) {
+        if (
+          checkType === "check_in" &&
+          activeVisit &&
+          activeVisit.qr_token !== cleanToken
+        ) {
+          enqueueOffline({
+            p_qr_token: activeVisit.qr_token,
+            p_rep_id: rep.id,
+            p_latitude: pos.coords.latitude,
+            p_longitude: pos.coords.longitude,
+            p_accuracy_m: pos.coords.accuracy,
+            p_is_mock_location: false,
+            p_check_type: "check_out",
+            p_device_info: "mobile-web-offline-switch",
+            p_offline_recorded_at: new Date().toISOString(),
+            p_notes: "Auto check-out (offline shop switch)",
+          });
+        }
+
+        enqueueOffline({
+          ...payload,
+          p_offline_recorded_at: new Date().toISOString(),
+        });
+
+        if (checkType === "check_in") {
+          const offlineVisit: ActiveVisit = {
+            shop_name: cleanToken,
+            dealer_code: "OFFLINE",
+            qr_token: cleanToken,
+            anchor_lat: pos.coords.latitude,
+            anchor_lng: pos.coords.longitude,
+            radius_m: 25,
+            checked_in_at: new Date().toISOString(),
+          };
+          localStorage.setItem(
+            "fieldtrack_active_visit",
+            JSON.stringify(offlineVisit)
+          );
+          setActiveVisit(offlineVisit);
+          setLiveDistanceM(0);
+        } else {
+          localStorage.removeItem("fieldtrack_active_visit");
+          setActiveVisit(null);
+          setLiveDistanceM(null);
+        }
+
+        setFeedback({
+          ok: true,
+          title: "Saved Offline (GPS Recorded)",
+          details: `No mobile data. Scan & GPS (${pos.coords.latitude.toFixed(
+            4
+          )}, ${pos.coords.longitude.toFixed(4)}) saved and will auto-sync.`,
+        });
+        return;
+      }
+
+      const { data, error } = await supabase.rpc("record_qr_scan", payload);
       if (error) throw new Error(error.message);
 
       const timeStr = new Date(data.scanned_at).toLocaleString();
       const distText =
         data.distance_m != null ? `${Math.round(data.distance_m)}m away` : "N/A";
 
+      const switchedFrom =
+        checkType === "check_in" &&
+        activeVisit &&
+        activeVisit.qr_token !== (data.qr_token ?? cleanToken)
+          ? activeVisit.shop_name
+          : null;
+
+      if (checkType === "check_in") {
+        const visit: ActiveVisit = {
+          shop_name: data.shop_name,
+          dealer_code: data.dealer_code,
+          qr_token: data.qr_token ?? cleanToken,
+          anchor_lat: data.shop_latitude ?? pos.coords.latitude,
+          anchor_lng: data.shop_longitude ?? pos.coords.longitude,
+          radius_m: data.geofence_radius_m ?? 25,
+          checked_in_at: data.scanned_at,
+        };
+        localStorage.setItem("fieldtrack_active_visit", JSON.stringify(visit));
+        setActiveVisit(visit);
+        setLiveDistanceM(0);
+      } else {
+        localStorage.removeItem("fieldtrack_active_visit");
+        setActiveVisit(null);
+        setLiveDistanceM(null);
+      }
+
       setFeedback({
         ok: true,
         title: `Verified: ${data.shop_name}`,
-        details: `Code: ${data.dealer_code} • ${timeStr} • ${distText} (${
-          data.is_within_geofence ? "Within Range" : "Out of Range"
+        details: `${
+          switchedFrom ? `Auto checked-out of ${switchedFrom}. ` : ""
+        }Code: ${data.dealer_code} • ${timeStr} • ${distText} (${
+          data.is_within_geofence ? "Within 25m Range" : "Out of Range"
         })`,
       });
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : "Please allow Location access and try again.";
+          : "Please turn ON Location/GPS and try again.";
       setFeedback({
         ok: false,
         title: "Scan Failed",
@@ -166,9 +466,16 @@ export default function RepMobileWebPage() {
 
   const startScanner = async () => {
     setFeedback(null);
-    setScanning(true);
+    if (!gpsEnabled) {
+      setFeedback({
+        ok: false,
+        title: "GPS is OFF",
+        details: "Please turn ON your phone's Location/GPS before scanning.",
+      });
+      return;
+    }
 
-    // Wait a tick for #qr-reader div to mount
+    setScanning(true);
     setTimeout(async () => {
       try {
         const { Html5Qrcode } = await import("html5-qrcode");
@@ -182,9 +489,7 @@ export default function RepMobileWebPage() {
             await stopScanner();
             await submitQrToken(decodedText);
           },
-          () => {
-            // ignore scan frame misses
-          }
+          () => {}
         );
       } catch (err) {
         setScanning(false);
@@ -207,6 +512,9 @@ export default function RepMobileWebPage() {
 
     try {
       const pos = await getGpsPosition();
+      setGpsEnabled(true);
+      setGpsErrorMsg(null);
+
       const { error } = await supabase.from("rep_locations").upsert({
         rep_id: rep.id,
         latitude: pos.coords.latitude,
@@ -256,7 +564,7 @@ export default function RepMobileWebPage() {
                 FieldTrack Rep
               </h1>
               <p className="text-xs text-slate-500">
-                Mobile Web QR & Live Location
+                Online/Offline QR & 25m Auto-Exit
               </p>
             </div>
           </div>
@@ -296,7 +604,18 @@ export default function RepMobileWebPage() {
       <div className="bg-slate-900 text-white p-4 rounded-2xl flex items-center justify-between">
         <div>
           <p className="font-bold text-base">{rep.full_name}</p>
-          <p className="text-xs text-slate-300">{rep.employee_code}</p>
+          <div className="flex items-center gap-2 text-xs text-slate-300 mt-0.5">
+            <span>{rep.employee_code}</span>
+            <span>•</span>
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                gpsEnabled ? "text-emerald-400" : "text-rose-400"
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
+              {gpsEnabled ? "GPS ON" : "GPS OFF"}
+            </span>
+          </div>
         </div>
         <button
           onClick={handleLogout}
@@ -306,6 +625,56 @@ export default function RepMobileWebPage() {
           Logout
         </button>
       </div>
+
+      {/* GPS Always-On Blocker Warning */}
+      {!gpsEnabled && (
+        <div className="p-4 rounded-2xl bg-rose-600 text-white flex items-start gap-3 shadow-md">
+          <ShieldAlert className="w-6 h-6 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold text-sm">GPS / Location is OFF!</p>
+            <p className="text-xs mt-0.5 opacity-95">
+              {gpsErrorMsg ?? "Turn ON your phone GPS to continue working."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Offline Queue Banner */}
+      {offlineCount > 0 && (
+        <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between text-xs text-amber-900">
+          <span className="flex items-center gap-2 font-medium">
+            <CloudOff className="w-4 h-4 text-amber-600" />
+            {offlineCount} offline scan(s) saved
+          </span>
+          <button
+            onClick={syncOfflineQueue}
+            className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold"
+          >
+            Sync Now
+          </button>
+        </div>
+      )}
+
+      {/* Active Visit 25m Geofence Monitor */}
+      {activeVisit && (
+        <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-blue-700">
+              <Store className="w-4 h-4" /> Active Shop Visit
+            </span>
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+              {liveDistanceM != null
+                ? `${liveDistanceM}m / ${activeVisit.radius_m}m`
+                : `Limit: ${activeVisit.radius_m}m`}
+            </span>
+          </div>
+          <p className="font-bold text-slate-900">{activeVisit.shop_name}</p>
+          <p className="text-xs text-slate-600 flex items-center gap-1">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            Moving &gt;{activeVisit.radius_m}m away OR scanning another shop will auto check-out this shop.
+          </p>
+        </div>
+      )}
 
       {/* Feedback Banner */}
       {feedback && (
@@ -358,7 +727,7 @@ export default function RepMobileWebPage() {
         {!scanning ? (
           <button
             onClick={startScanner}
-            disabled={busy}
+            disabled={busy || !gpsEnabled}
             className="w-full py-4 rounded-xl bg-emerald-600 text-white font-bold text-base flex items-center justify-center gap-2 hover:bg-emerald-700 disabled:opacity-50"
           >
             <QrCode className="w-6 h-6" />
@@ -380,7 +749,7 @@ export default function RepMobileWebPage() {
         )}
 
         <p className="text-[11px] text-center text-slate-500">
-          GPS location & exact server time are captured automatically on scan.
+          Works Online & Offline • GPS stays active & auto-syncs when online.
         </p>
       </div>
 
@@ -399,7 +768,7 @@ export default function RepMobileWebPage() {
         </div>
         <button
           onClick={sendLiveLocationPing}
-          disabled={busy}
+          disabled={busy || !gpsEnabled}
           className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium flex items-center justify-center gap-2 hover:bg-slate-800 disabled:opacity-50"
         >
           {busy ? (

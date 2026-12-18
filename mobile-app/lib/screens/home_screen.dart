@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../services/location_service.dart';
 import '../services/offline_queue_service.dart';
 import 'login_screen.dart';
 import 'qr_scanner_screen.dart';
@@ -28,10 +32,124 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _recentScans = [];
   bool _loadingScans = true;
 
+  bool _gpsEnabled = true;
+  Map<String, dynamic>? _activeVisit;
+  double? _liveDistanceM;
+
+  StreamSubscription<ServiceStatus>? _gpsServiceSub;
+  StreamSubscription<Position>? _positionSub;
+  bool _autoCheckoutInFlight = false;
+
   @override
   void initState() {
     super.initState();
+    _initGpsMonitor();
     _refreshAll();
+  }
+
+  @override
+  void dispose() {
+    _gpsServiceSub?.cancel();
+    _positionSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initGpsMonitor() async {
+    final enabled = await Geolocator.isLocationServiceEnabled();
+    if (mounted) setState(() => _gpsEnabled = enabled);
+
+    _gpsServiceSub = Geolocator.getServiceStatusStream().listen((status) {
+      final isOn = status == ServiceStatus.enabled;
+      if (mounted) setState(() => _gpsEnabled = isOn);
+      if (!isOn) {
+        LocationService.getVerifiedPosition();
+      }
+    });
+  }
+
+  void _start25mExitWatcher() {
+    _positionSub?.cancel();
+    _autoCheckoutInFlight = false;
+    if (_activeVisit == null) return;
+
+    _positionSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 5,
+      ),
+    ).listen((pos) async {
+      final visit = _activeVisit;
+      if (visit == null || _autoCheckoutInFlight) return;
+
+      final anchorLat = (visit['anchor_lat'] as num).toDouble();
+      final anchorLng = (visit['anchor_lng'] as num).toDouble();
+      final radiusM = (visit['radius_m'] as num?)?.toDouble() ?? 25.0;
+
+      final dist = Geolocator.distanceBetween(
+        anchorLat,
+        anchorLng,
+        pos.latitude,
+        pos.longitude,
+      );
+
+      if (mounted) setState(() => _liveDistanceM = dist);
+
+      if (dist > radiusM) {
+        _autoCheckoutInFlight = true;
+        _positionSub?.cancel();
+
+        final payload = {
+          'p_qr_token': visit['qr_token'],
+          'p_rep_id': widget.repId,
+          'p_latitude': pos.latitude,
+          'p_longitude': pos.longitude,
+          'p_accuracy_m': pos.accuracy,
+          'p_is_mock_location': pos.isMocked,
+          'p_check_type': 'check_out',
+          'p_device_info': Platform.operatingSystem,
+          'p_notes': 'Auto exited shop (${dist.round()}m > ${radiusM.round()}m)',
+        };
+
+        try {
+          await Supabase.instance.client.rpc('record_qr_scan', params: payload);
+        } catch (_) {
+          await OfflineQueueService.enqueueScan({
+            ...payload,
+            'p_offline_recorded_at': DateTime.now().toUtc().toIso8601String(),
+          });
+        }
+
+        if (!mounted) return;
+        final shopName = visit['shop_name'];
+        setState(() {
+          _activeVisit = null;
+          _liveDistanceM = null;
+        });
+
+        await showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.exit_to_app, color: Colors.orange),
+                SizedBox(width: 8),
+                Expanded(child: Text('Exited Shop (Auto Check-Out)')),
+              ],
+            ),
+            content: Text(
+              'You moved ${dist.round()}m away from $shopName (limit ${radiusM.round()}m). Auto Check-Out was recorded.',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+        _refreshAll();
+      }
+    });
   }
 
   Future<void> _refreshAll() async {
@@ -67,7 +185,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openScanner() async {
-    await Navigator.of(context).push(
+    if (!_gpsEnabled) {
+      await LocationService.getVerifiedPosition();
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (mounted) setState(() => _gpsEnabled = enabled);
+      if (!enabled) return;
+    }
+
+    final result = await Navigator.of(context).push<Map<String, dynamic>>(
       MaterialPageRoute(
         builder: (_) => QrScannerScreen(
           repId: widget.repId,
@@ -75,10 +200,29 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
+
+    if (result != null && mounted) {
+      if (result['check_type'] == 'check_in') {
+        // Switching to a new shop replaces the active visit & starts 25m watch for the new shop
+        setState(() {
+          _activeVisit = result;
+          _liveDistanceM = 0;
+        });
+        _start25mExitWatcher();
+      } else {
+        _positionSub?.cancel();
+        setState(() {
+          _activeVisit = null;
+          _liveDistanceM = null;
+        });
+      }
+    }
     _refreshAll();
   }
 
   Future<void> _logout() async {
+    _positionSub?.cancel();
+    _gpsServiceSub?.cancel();
     final prefs = await SharedPreferences.getInstance();
     await prefs.clear();
     if (!mounted) return;
@@ -99,8 +243,11 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Text(widget.repName, style: const TextStyle(fontSize: 16)),
             Text(
-              widget.repCode,
-              style: const TextStyle(fontSize: 11, color: Colors.white70),
+              '${widget.repCode} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
+              style: TextStyle(
+                fontSize: 11,
+                color: _gpsEnabled ? Colors.greenAccent : Colors.redAccent,
+              ),
             ),
           ],
         ),
@@ -122,6 +269,87 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (!_gpsEnabled)
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade600,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.location_off, color: Colors.white),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'GPS is OFF! Turn ON Location to continue.',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => LocationService.getVerifiedPosition(),
+                      child: const Text(
+                        'TURN ON',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+            if (_activeVisit != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.blue.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.blue.shade200),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'ACTIVE SHOP VISIT',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.blue,
+                          ),
+                        ),
+                        Text(
+                          '${(_liveDistanceM ?? 0).round()}m / ${_activeVisit!['radius_m'] ?? 25}m',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${_activeVisit!['shop_name']}',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Moving >25m away or scanning another shop will auto check-out.',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                    ),
+                  ],
+                ),
+              ),
+
             if (_pendingOffline > 0)
               Container(
                 margin: const EdgeInsets.only(bottom: 12),
@@ -149,7 +377,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-            // Check-in / Check-out Selector & Big Scan Button
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -182,7 +409,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     width: double.infinity,
                     height: 60,
                     child: FilledButton.icon(
-                      onPressed: _openScanner,
+                      onPressed: _gpsEnabled ? _openScanner : null,
                       icon: const Icon(Icons.qr_code_scanner, size: 28),
                       label: const Text(
                         'SCAN SHOP QR CODE',
@@ -201,7 +428,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: 10),
                   const Text(
-                    'GPS location turns on & records automatically on scan',
+                    'Works Online & Offline • 25m Auto Check-Out Enabled',
                     style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                   ),
                 ],
