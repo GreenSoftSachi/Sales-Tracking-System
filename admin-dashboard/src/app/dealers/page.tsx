@@ -1,0 +1,354 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import QRCode from "qrcode";
+import { Download, Plus, Printer, QrCode, Store } from "lucide-react";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import type { Dealer } from "@/lib/types";
+
+export default function DealersPage() {
+  const [dealers, setDealers] = useState<Dealer[]>([]);
+  const [selectedDealer, setSelectedDealer] = useState<Dealer | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
+  const [showForm, setShowForm] = useState(false);
+
+  const [form, setForm] = useState({
+    dealer_code: "",
+    shop_name: "",
+    owner_name: "",
+    phone: "",
+    address: "",
+    latitude: "",
+    longitude: "",
+    geofence_radius_m: "100",
+  });
+
+  const loadDealers = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    const { data } = await supabase
+      .from("dealers")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (data) setDealers(data as Dealer[]);
+  }, []);
+
+  useEffect(() => {
+    loadDealers();
+  }, [loadDealers]);
+
+  const openQrModal = async (dealer: Dealer) => {
+    setSelectedDealer(dealer);
+    const url = await QRCode.toDataURL(dealer.qr_token, {
+      width: 320,
+      margin: 2,
+    });
+    setQrDataUrl(url);
+  };
+
+  const handleAddDealer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSupabaseConfigured) return;
+
+    const { error } = await supabase.from("dealers").insert({
+      dealer_code: form.dealer_code.trim(),
+      shop_name: form.shop_name.trim(),
+      owner_name: form.owner_name.trim() || null,
+      phone: form.phone.trim() || null,
+      address: form.address.trim() || null,
+      latitude: form.latitude ? parseFloat(form.latitude) : null,
+      longitude: form.longitude ? parseFloat(form.longitude) : null,
+      geofence_radius_m: parseInt(form.geofence_radius_m, 10) || 100,
+    });
+
+    if (error) {
+      alert("Error adding dealer: " + error.message);
+      return;
+    }
+
+    setForm({
+      dealer_code: "",
+      shop_name: "",
+      owner_name: "",
+      phone: "",
+      address: "",
+      latitude: "",
+      longitude: "",
+      geofence_radius_m: "100",
+    });
+    setShowForm(false);
+    loadDealers();
+  };
+
+  const downloadQr = () => {
+    if (!qrDataUrl || !selectedDealer) return;
+    const a = document.createElement("a");
+    a.href = qrDataUrl;
+    a.download = `${selectedDealer.dealer_code}-${selectedDealer.shop_name}.png`;
+    a.click();
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">
+            Dealers & QR Codes
+          </h2>
+          <p className="text-sm text-slate-500">
+            Manage shops, set GPS geofence coordinates, and print unique QR
+            codes
+          </p>
+        </div>
+
+        <button
+          onClick={() => setShowForm((v) => !v)}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+        >
+          <Plus className="w-4 h-4" />
+          Add Dealer / Shop
+        </button>
+      </div>
+
+      {showForm && (
+        <form
+          onSubmit={handleAddDealer}
+          className="no-print bg-white p-5 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+        >
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Dealer Code *
+            </label>
+            <input
+              required
+              placeholder="DLR-003"
+              value={form.dealer_code}
+              onChange={(e) =>
+                setForm({ ...form, dealer_code: e.target.value })
+              }
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Shop Name *
+            </label>
+            <input
+              required
+              placeholder="Raja Stores"
+              value={form.shop_name}
+              onChange={(e) => setForm({ ...form, shop_name: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Owner Name
+            </label>
+            <input
+              placeholder="Raja Perera"
+              value={form.owner_name}
+              onChange={(e) => setForm({ ...form, owner_name: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Phone
+            </label>
+            <input
+              placeholder="0771234567"
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Address
+            </label>
+            <input
+              placeholder="No 10, Main St, Negombo"
+              value={form.address}
+              onChange={(e) => setForm({ ...form, address: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Latitude
+              </label>
+              <input
+                type="number"
+                step="any"
+                placeholder="6.9271"
+                value={form.latitude}
+                onChange={(e) => setForm({ ...form, latitude: e.target.value })}
+                className="w-full px-2 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Longitude
+              </label>
+              <input
+                type="number"
+                step="any"
+                placeholder="79.8612"
+                value={form.longitude}
+                onChange={(e) =>
+                  setForm({ ...form, longitude: e.target.value })
+                }
+                className="w-full px-2 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Radius (m)
+              </label>
+              <input
+                type="number"
+                value={form.geofence_radius_m}
+                onChange={(e) =>
+                  setForm({ ...form, geofence_radius_m: e.target.value })
+                }
+                className="w-full px-2 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              className="px-4 py-2 rounded-lg border border-slate-200 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium"
+            >
+              Save Dealer & Generate QR
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Dealers Table */}
+      <div className="no-print bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+              <tr>
+                <th className="px-4 py-3">Dealer Code</th>
+                <th className="px-4 py-3">Shop & Owner</th>
+                <th className="px-4 py-3">Address</th>
+                <th className="px-4 py-3">Geofence</th>
+                <th className="px-4 py-3">QR Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {dealers.map((d) => (
+                <tr key={d.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 font-mono font-medium">
+                    {d.dealer_code}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="font-medium text-slate-900 flex items-center gap-1.5">
+                      <Store className="w-4 h-4 text-blue-600" />
+                      {d.shop_name}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {d.owner_name ?? "-"} • {d.phone ?? "-"}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {d.address ?? "-"}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-600">
+                    {d.latitude && d.longitude
+                      ? `${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)} (${d.geofence_radius_m}m)`
+                      : "Any location"}
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={() => openQrModal(d)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      View / Print QR
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {dealers.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="px-4 py-8 text-center text-slate-500"
+                  >
+                    No dealers found. Add your first dealer above.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Printable QR Modal */}
+      {selectedDealer && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-4 shadow-xl">
+            <div className="border-2 border-dashed border-slate-300 rounded-xl p-5 space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600">
+                Official Shop Check-in QR
+              </p>
+              <h3 className="text-xl font-bold text-slate-900">
+                {selectedDealer.shop_name}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {selectedDealer.dealer_code} •{" "}
+                {selectedDealer.owner_name ?? ""}
+              </p>
+              {qrDataUrl && (
+                <img
+                  src={qrDataUrl}
+                  alt={selectedDealer.shop_name}
+                  className="mx-auto w-56 h-56"
+                />
+              )}
+              <p className="text-[11px] font-mono text-slate-400">
+                {selectedDealer.qr_token}
+              </p>
+            </div>
+
+            <div className="no-print flex items-center justify-center gap-2">
+              <button
+                onClick={downloadQr}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download PNG
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print Card
+              </button>
+              <button
+                onClick={() => setSelectedDealer(null)}
+                className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
