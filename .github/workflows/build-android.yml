@@ -1,14 +1,15 @@
-name: Build Flutter Android APK
+name: Build Flutter Android & iOS
 
 on:
   push:
     branches: [ main ]
     paths:
       - 'mobile-app/**'
+      - '.github/workflows/build-android.yml'
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build-android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,18 +21,48 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.27.0'
           channel: 'stable'
 
-      - name: Initialize platform files & build APK
+      - name: Initialize Android files & build APK
         working-directory: mobile-app
         run: |
           flutter create . --platforms=android
+          # Ensure Kotlin plugin is up-to-date for latest geolocator & mobile_scanner
+          if [ -f android/settings.gradle ]; then
+            sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "2.1.0"/g' android/settings.gradle
+          fi
+          if [ -f android/settings.gradle.kts ]; then
+            sed -i 's/id("org.jetbrains.kotlin.android") version "[^"]*"/id("org.jetbrains.kotlin.android") version "2.1.0"/g' android/settings.gradle.kts
+          fi
           flutter pub get
           flutter build apk --release
 
-      - name: Upload APK Artifact
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: fieldtrack-rep-release-apk
+          name: fieldtrack-rep-android-apk
           path: mobile-app/build/app/outputs/flutter-apk/app-release.apk
+
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Initialize iOS files & build (no codesign)
+        working-directory: mobile-app
+        run: |
+          flutter create . --platforms=ios
+          flutter pub get
+          flutter build ios --release --no-codesign
+          cd build/ios/iphoneos
+          zip -r ../../../fieldtrack-rep-ios-app.zip Runner.app
+
+      - name: Upload iOS App Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: fieldtrack-rep-ios-unsigned
+          path: mobile-app/fieldtrack-rep-ios-app.zip
