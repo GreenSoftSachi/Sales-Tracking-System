@@ -14,6 +14,10 @@ const navItems = [
 export function Sidebar() {
   const pathname = usePathname();
 
+  if (pathname?.startsWith("/rep")) {
+    return null;
+  }
+
   return (
     <aside className="no-print w-full md:w-64 bg-slate-900 text-white flex flex-col shrink-0">
       <div className="p-5 border-b border-slate-800 flex items-center gap-3">
