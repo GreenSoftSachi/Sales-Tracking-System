@@ -57,6 +57,13 @@ jobs:
         run: |
           flutter create . --platforms=ios
           flutter pub get
+          if [ -f ios/Podfile ]; then
+            sed -i '' "s/# platform :ios, '[^']*'/platform :ios, '15.5'/g" ios/Podfile
+            sed -i '' "s/platform :ios, '[^']*'/platform :ios, '15.5'/g" ios/Podfile
+          fi
+          if [ -f ios/Runner.xcodeproj/project.pbxproj ]; then
+            sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 15.5;/g' ios/Runner.xcodeproj/project.pbxproj
+          fi
           flutter build ios --release --no-codesign
           cd build/ios/iphoneos
           zip -r ../../../fieldtrack-rep-ios-app.zip Runner.app
