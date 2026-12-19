@@ -95,20 +95,34 @@ export function LiveMap({
         if (dealer.latitude == null || dealer.longitude == null) return;
         bounds.push([dealer.latitude, dealer.longitude]);
 
-        const marker = L.circleMarker([dealer.latitude, dealer.longitude], {
-          radius: 7,
-          color: "#1e3a8a",
-          fillColor: "#3b82f6",
-          fillOpacity: 0.9,
-          weight: 2,
+        const shopIcon = L.divIcon({
+          className: "shop-custom-icon",
+          html: `<div style="
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            background: #ffffff;
+            border: 1.5px solid #cbd5e1;
+            overflow: hidden;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.22);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          "><img src="/shop-marker.jpg" style="width:100%;height:100%;object-fit:contain;" /></div>`,
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
+        });
+
+        const marker = L.marker([dealer.latitude, dealer.longitude], {
+          icon: shopIcon,
         });
 
         marker.bindTooltip(
-          `<span style="font-size:11px;font-weight:600;color:#0f172a;">🏪 ${dealer.shop_name}</span>`,
+          `<span style="font-size:11px;font-weight:600;color:#0f172a;">${dealer.shop_name}</span>`,
           {
             permanent: true,
             direction: "top",
-            offset: [0, -8],
+            offset: [0, -16],
             className: "shop-label-tooltip",
           }
         );
