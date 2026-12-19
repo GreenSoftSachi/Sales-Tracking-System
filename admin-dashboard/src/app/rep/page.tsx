@@ -983,13 +983,11 @@ export default function RepMobileWebPage() {
               <span>•</span>
               <span
                 className={`inline-flex items-center gap-1 font-bold ${
-                  dutyActive && new Date().getHours() < 19
-                    ? "text-emerald-400"
-                    : "text-rose-400"
+                  dutyActive ? "text-emerald-400" : "text-rose-400"
                 }`}
               >
                 <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
-                {dutyActive && new Date().getHours() < 19 ? "ONLINE" : "OFFLINE"}
+                {dutyActive ? "ONLINE" : "OFFLINE"}
               </span>
               <span>•</span>
               <span className={gpsEnabled ? "text-emerald-300" : "text-rose-300"}>

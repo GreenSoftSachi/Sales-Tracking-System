@@ -118,6 +118,21 @@ class _HomeScreenState extends State<HomeScreen> {
     _positionSub = Geolocator.getPositionStream(
       locationSettings: _buildBackgroundSettings(),
     ).listen((pos) async {
+      // Continuously stream live GPS location to Admin Map while On Duty
+      if (_dutyActive) {
+        try {
+          await Supabase.instance.client.from('rep_locations').upsert({
+            'rep_id': widget.repId,
+            'latitude': pos.latitude,
+            'longitude': pos.longitude,
+            'accuracy_m': pos.accuracy,
+            'is_on_duty': true,
+            'is_mock_location': pos.isMocked,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          });
+        } catch (_) {}
+      }
+
       // 1. 10m Shop Proximity Vibration Alert
       if (_activeVisit == null) {
         for (final b in _todayBeats) {
@@ -535,10 +550,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: const TextStyle(fontSize: 15),
                       overflow: TextOverflow.ellipsis),
                   Text(
-                    'ETF: ${widget.repCode} • ${(_dutyActive && DateTime.now().hour < 19) ? "ONLINE" : "OFFLINE"} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
+                    'ETF: ${widget.repCode} • ${_dutyActive ? "ONLINE" : "OFFLINE"} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
                     style: TextStyle(
                       fontSize: 11,
-                      color: (_dutyActive && DateTime.now().hour < 19)
+                      color: _dutyActive
                           ? Colors.greenAccent
                           : Colors.redAccent,
                     ),

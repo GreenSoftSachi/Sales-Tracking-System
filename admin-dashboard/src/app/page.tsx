@@ -479,8 +479,26 @@ export default function LiveMonitorPage() {
               const lastScan = lastScanByRep[rep.id];
               const isArrived = lastScan?.check_type === "check_in";
               const loc = locByRep[rep.id];
-              const isOnline =
-                loc?.is_on_duty === true && new Date().getHours() < 19;
+              let isOnline = false;
+              if (loc?.is_on_duty === true) {
+                const now = new Date();
+                const upd = new Date(loc.updated_at);
+                const sameDay =
+                  upd.getFullYear() === now.getFullYear() &&
+                  upd.getMonth() === now.getMonth() &&
+                  upd.getDate() === now.getDate();
+                const sevenPm = new Date(
+                  now.getFullYear(),
+                  now.getMonth(),
+                  now.getDate(),
+                  19,
+                  0,
+                  0
+                ).getTime();
+                isOnline =
+                  sameDay &&
+                  !(now.getTime() >= sevenPm && upd.getTime() < sevenPm);
+              }
               const isIdleOver1h =
                 isArrived &&
                 lastScan &&

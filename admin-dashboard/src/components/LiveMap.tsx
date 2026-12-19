@@ -211,8 +211,24 @@ export function LiveMap({
           ? `<img src="${avatarUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:9999px;" />`
           : initials;
 
-        const nowHour = new Date().getHours();
-        const isOnDuty = loc.is_on_duty === true && nowHour < 19;
+        const now = new Date();
+        const upd = new Date(loc.updated_at);
+        const sameDay =
+          upd.getFullYear() === now.getFullYear() &&
+          upd.getMonth() === now.getMonth() &&
+          upd.getDate() === now.getDate();
+        const sevenPmToday = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate(),
+          19,
+          0,
+          0
+        ).getTime();
+        const autoOfflinedAt7Pm =
+          now.getTime() >= sevenPmToday && upd.getTime() < sevenPmToday;
+        const isOnDuty =
+          loc.is_on_duty === true && sameDay && !autoOfflinedAt7Pm;
         const ringColor = isMock ? "#dc2626" : isOnDuty ? "#10b981" : "#dc2626";
 
         const avatarIcon = L.divIcon({
