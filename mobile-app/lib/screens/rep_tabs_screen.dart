@@ -15,7 +15,7 @@ class BeatsTab extends StatefulWidget {
 }
 
 class _BeatsTabState extends State<BeatsTab> {
-  List<Map<String, dynamic>> _beats = [];
+  List<Map<String, dynamic>> _myShops = [];
   bool _loading = true;
 
   @override
@@ -27,15 +27,52 @@ class _BeatsTabState extends State<BeatsTab> {
   Future<void> _load() async {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     try {
-      final data = await Supabase.instance.client
+      final bRes = await Supabase.instance.client
           .from('beat_plans')
-          .select('*, dealers(shop_name, dealer_code, address)')
+          .select('dealer_id, stop_order, notes, dealers(id, shop_name, dealer_code, address)')
           .eq('rep_id', widget.repId)
           .eq('plan_date', today)
           .order('stop_order', ascending: true);
+
+      final dRes = await Supabase.instance.client
+          .from('dealers')
+          .select('id, shop_name, dealer_code, address, approval_status')
+          .eq('created_by_rep_id', widget.repId)
+          .order('created_at', ascending: false);
+
+      final seen = <String>{};
+      final combined = <Map<String, dynamic>>[];
+
+      for (final b in (bRes as List)) {
+        final d = b['dealers'] as Map<String, dynamic>?;
+        final id = (d?['id'] ?? b['dealer_id']) as String?;
+        if (id != null && seen.add(id)) {
+          combined.add({
+            'shop_name': d?['shop_name'] ?? 'Shop',
+            'dealer_code': d?['dealer_code'] ?? '',
+            'address': d?['address'] ?? b['notes'] ?? '',
+            'stop_order': b['stop_order'],
+            'status': 'Beat #${b['stop_order']}',
+          });
+        }
+      }
+
+      for (final d in (dRes as List)) {
+        final id = d['id'] as String?;
+        if (id != null && seen.add(id)) {
+          combined.add({
+            'shop_name': d['shop_name'] ?? 'Shop',
+            'dealer_code': d['dealer_code'] ?? '',
+            'address': d['address'] ?? '',
+            'stop_order': null,
+            'status': (d['approval_status'] ?? 'approved').toString().toUpperCase(),
+          });
+        }
+      }
+
       if (mounted) {
         setState(() {
-          _beats = List<Map<String, dynamic>>.from(data);
+          _myShops = combined;
           _loading = false;
         });
       }
@@ -47,12 +84,12 @@ class _BeatsTabState extends State<BeatsTab> {
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_beats.isEmpty) {
+    if (_myShops.isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'No outlets assigned for today yet.',
+            'No shops assigned or registered to you yet.',
             style: TextStyle(color: Color(0xFF64748B)),
           ),
         ),
@@ -63,10 +100,9 @@ class _BeatsTabState extends State<BeatsTab> {
       onRefresh: _load,
       child: ListView.builder(
         padding: const EdgeInsets.all(16),
-        itemCount: _beats.length,
+        itemCount: _myShops.length,
         itemBuilder: (ctx, i) {
-          final b = _beats[i];
-          final d = b['dealers'] as Map<String, dynamic>?;
+          final s = _myShops[i];
           return Card(
             elevation: 0,
             margin: const EdgeInsets.only(bottom: 10),
@@ -76,15 +112,23 @@ class _BeatsTabState extends State<BeatsTab> {
             ),
             child: ListTile(
               leading: CircleAvatar(
-                backgroundColor: const Color(0xFF2563EB),
+                backgroundColor: const Color(0xFF059669),
                 foregroundColor: Colors.white,
-                child: Text('${b['stop_order'] ?? i + 1}'),
+                child: Text('${i + 1}'),
               ),
               title: Text(
-                d?['shop_name'] ?? 'Outlet',
+                '${s['shop_name']}',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
-              subtitle: Text(d?['address'] ?? b['notes'] ?? ''),
+              subtitle: Text('${s['dealer_code']} • ${s['address']}'),
+              trailing: Text(
+                '${s['status']}',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF2563EB),
+                ),
+              ),
             ),
           );
         },

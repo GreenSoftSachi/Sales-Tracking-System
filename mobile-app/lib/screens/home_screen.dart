@@ -546,16 +546,40 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(widget.repName,
-                      style: const TextStyle(fontSize: 15),
-                      overflow: TextOverflow.ellipsis),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(widget.repName,
+                            style: const TextStyle(fontSize: 15),
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: _dutyActive
+                              ? const Color(0xFF059669)
+                              : const Color(0xFFDC2626),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          _dutyActive ? 'ONLINE' : 'OFFLINE',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   Text(
-                    'ETF: ${widget.repCode} • ${_dutyActive ? "ONLINE" : "OFFLINE"} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
+                    'ETF: ${widget.repCode} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
                     style: TextStyle(
                       fontSize: 11,
-                      color: _dutyActive
-                          ? Colors.greenAccent
-                          : Colors.redAccent,
+                      color:
+                          _gpsEnabled ? Colors.greenAccent : Colors.redAccent,
                     ),
                   ),
                 ],
@@ -591,7 +615,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ? const Color(0xFF059669)
                           : const Color(0xFF10B981),
                     ),
-                    child: Text(_dutyActive ? 'Duty Active ✅' : 'Start Day'),
+                    child: Text(_dutyActive ? 'Online (On Duty) ✅' : 'Start Day'),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -601,44 +625,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         _gpsEnabled ? () => _markAttendance('end_day') : null,
                     style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF0F172A)),
-                    child: const Text('End Day'),
+                    child: const Text('End Day (Off)'),
                   ),
-                ),
-              ],
-            ),
-          ),
-
-          // UI #1: 2x2 ACTION TILES
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: _tile('New Dealer Reg', 'Add Shop + GPS',
-                          Icons.store, const Color(0xFF059669), 3),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _tile('Beat Plan', "Today's Shops", Icons.route,
-                          const Color(0xFF2563EB), 1),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _tile('Order & Pay', 'Sales & Cash',
-                          Icons.shopping_cart, const Color(0xFFD97706), 2),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _tile('Home / QR Scan', 'Check-In / Out',
-                          Icons.qr_code_scanner, const Color(0xFF4F46E5), 0),
-                    ),
-                  ],
                 ),
               ],
             ),
@@ -893,6 +881,28 @@ class _HomeScreenState extends State<HomeScreen> {
                               ],
                             ),
                           ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.qr_code_scanner),
+            label: 'Scan',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.store),
+            label: 'Shop List',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.shopping_cart),
+            label: 'Order/Pay',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_customize),
+            label: 'More',
           ),
         ],
       ),
