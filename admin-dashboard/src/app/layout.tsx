@@ -15,10 +15,12 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen flex flex-col md:flex-row">
+      <body className="min-h-screen flex flex-col md:flex-row bg-slate-50">
         <AdminGuard>
           <Sidebar />
-          <main className="flex-1 p-4 md:p-6 overflow-y-auto">{children}</main>
+          <main className="flex-1 min-w-0 p-4 md:p-6 overflow-y-auto">
+            {children}
+          </main>
         </AdminGuard>
       </body>
     </html>
