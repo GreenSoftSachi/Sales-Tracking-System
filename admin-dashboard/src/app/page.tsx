@@ -17,7 +17,7 @@ import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import type { AttendanceRecord, BeatPlan, Dealer, Rep, RepLocation, ScanRecord } from "@/lib/types";
 
 type TimeRange = "today" | "week" | "month" | "all";
-type StatusFilter = "any" | "arrived" | "completed" | "alerts";
+type StatusFilter = "any" | "online" | "offline" | "arrived" | "completed" | "alerts";
 
 export default function LiveMonitorPage() {
   const [scans, setScans] = useState<ScanRecord[]>([]);
@@ -36,6 +36,7 @@ export default function LiveMonitorPage() {
   const [initializedSelection, setInitializedSelection] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [showUnvisited, setShowUnvisited] = useState(false);
+  const [showAlerts, setShowAlerts] = useState(false);
 
   const fetchData = useCallback(async () => {
     const role = localStorage.getItem("fieldtrack_dashboard_role") ?? "viewer";
@@ -140,26 +141,61 @@ export default function LiveMonitorPage() {
     });
   }, [scans, timeRange]);
 
+  const locByRep = useMemo(() => {
+    const m: Record<string, RepLocation> = {};
+    repLocations.forEach((l) => {
+      m[l.rep_id] = l;
+    });
+    return m;
+  }, [repLocations]);
+
+  const isRepOnline = useCallback(
+    (repId: string) => {
+      const loc = locByRep[repId];
+      if (!loc?.is_on_duty) return false;
+      const now = new Date();
+      const upd = new Date(loc.updated_at);
+      const sameDay =
+        upd.getFullYear() === now.getFullYear() &&
+        upd.getMonth() === now.getMonth() &&
+        upd.getDate() === now.getDate();
+      const sevenPm = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        19,
+        0,
+        0
+      ).getTime();
+      return sameDay && !(now.getTime() >= sevenPm && upd.getTime() < sevenPm);
+    },
+    [locByRep]
+  );
+
   const filteredScans = useMemo(() => {
     return timeFilteredScans.filter((s) => {
       if (!selectedRepIds.includes(s.rep_id)) return false;
+      if (statusFilter === "online") return isRepOnline(s.rep_id);
+      if (statusFilter === "offline") return !isRepOnline(s.rep_id);
       if (statusFilter === "arrived") return s.check_type === "check_in";
       if (statusFilter === "completed") return s.check_type === "check_out";
       if (statusFilter === "alerts")
         return !s.is_within_geofence || s.is_mock_location;
       return true;
     });
-  }, [timeFilteredScans, selectedRepIds, statusFilter]);
+  }, [timeFilteredScans, selectedRepIds, statusFilter, isRepOnline]);
 
   const filteredReps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return reps;
-    return reps.filter(
-      (r) =>
-        r.full_name.toLowerCase().includes(q) ||
-        r.employee_code.toLowerCase().includes(q)
-    );
-  }, [reps, searchQuery]);
+    return reps.filter((r) => {
+      if (q && !r.full_name.toLowerCase().includes(q) && !r.employee_code.toLowerCase().includes(q)) {
+        return false;
+      }
+      if (statusFilter === "online") return isRepOnline(r.id);
+      if (statusFilter === "offline") return !isRepOnline(r.id);
+      return true;
+    });
+  }, [reps, searchQuery, statusFilter, isRepOnline]);
 
   const toggleRep = (id: string) => {
     setSelectedRepIds((prev) =>
@@ -185,14 +221,6 @@ export default function LiveMonitorPage() {
     });
     return last;
   }, [timeFilteredScans]);
-
-  const locByRep = useMemo(() => {
-    const m: Record<string, RepLocation> = {};
-    repLocations.forEach((l) => {
-      m[l.rep_id] = l;
-    });
-    return m;
-  }, [repLocations]);
 
   const kmByRep = useMemo(() => {
     const toRad = (d: number) => (d * Math.PI) / 180;
@@ -229,9 +257,14 @@ export default function LiveMonitorPage() {
   }, [timeFilteredScans]);
 
   const activeRepsCount = new Set(timeFilteredScans.map((s) => s.rep_id)).size;
-  const alertCount = timeFilteredScans.filter(
-    (s) => !s.is_within_geofence || s.is_mock_location
-  ).length;
+  const alertScans = useMemo(
+    () =>
+      timeFilteredScans.filter(
+        (s) => !s.is_within_geofence || s.is_mock_location
+      ),
+    [timeFilteredScans]
+  );
+  const alertCount = alertScans.length;
 
   const visitedDealerIds = useMemo(
     () => new Set(timeFilteredScans.map((s) => s.dealer_id)),
@@ -329,6 +362,8 @@ export default function LiveMonitorPage() {
             className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 bg-white"
           >
             <option value="any">Status: Any</option>
+            <option value="online">Online (On Duty)</option>
+            <option value="offline">Offline</option>
             <option value="arrived">Arrived (Check-In)</option>
             <option value="completed">Completed (Check-Out)</option>
             <option value="alerts">Alerts (Out of Range / Mock)</option>
@@ -401,14 +436,45 @@ export default function LiveMonitorPage() {
           </div>
           <Store className="w-5 h-5 text-amber-500" />
         </button>
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setShowAlerts((v) => !v)}
+          className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between text-left hover:bg-rose-50/40"
+        >
           <div>
-            <p className="text-xs text-slate-500">GPS / Range Alerts</p>
+            <p className="text-xs text-slate-500">GPS / Range Alerts (Click)</p>
             <p className="text-xl font-bold mt-0.5 text-rose-600">{alertCount}</p>
           </div>
           <AlertTriangle className="w-5 h-5 text-rose-500" />
-        </div>
+        </button>
       </div>
+
+      {showAlerts && alertScans.length > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs space-y-1.5">
+          <p className="font-bold text-rose-900">
+            GPS / Out-of-Range Alerts ({alertScans.length}):
+          </p>
+          <div className="space-y-1 max-h-40 overflow-y-auto">
+            {alertScans.map((s) => (
+              <div
+                key={s.id}
+                className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-rose-200"
+              >
+                <span>
+                  <strong>{s.reps?.full_name}</strong> at{" "}
+                  <strong>{s.dealers?.shop_name}</strong> —{" "}
+                  {s.is_mock_location
+                    ? "Fake/Mock GPS!"
+                    : `${Math.round(s.distance_m ?? 0)}m away (Out of Range)`}
+                </span>
+                <span className="text-slate-500">
+                  {new Date(s.scanned_at).toLocaleTimeString()}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {showUnvisited && unvisitedDealers.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs">
@@ -444,6 +510,26 @@ export default function LiveMonitorPage() {
                 <span className="w-2 h-2 rounded-full bg-rose-600" /> Alert
               </span>
             </div>
+
+            <select
+              value={selectedRepIds.length === 1 ? selectedRepIds[0] : ""}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (!val) {
+                  selectAllReps();
+                } else {
+                  setSelectedRepIds([val]);
+                }
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+            >
+              <option value="">All Reps ({reps.length})</option>
+              {reps.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.full_name} ({r.employee_code})
+                </option>
+              ))}
+            </select>
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />

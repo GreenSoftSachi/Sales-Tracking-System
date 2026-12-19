@@ -28,6 +28,7 @@ jobs:
         run: |
           flutter create . --platforms=android
           # Generate high-res RouteForce Logo #4 Android launcher icons & remove adaptive override
+          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
           cat << 'EOF' > /tmp/logo4.svg
           <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
@@ -40,7 +41,7 @@ jobs:
             dir="android/app/src/main/res/mipmap-${pair%%:*}"
             sz="${pair##*:}"
             mkdir -p "$dir"
-            convert -background none -density 300 /tmp/logo4.svg -resize "${sz}x${sz}" "$dir/ic_launcher.png"
+            rsvg-convert -w "$sz" -h "$sz" /tmp/logo4.svg -o "$dir/ic_launcher.png"
           done
           # Switch MainActivity to FlutterFragmentActivity for local_auth fingerprint support
           find android/app/src -name "MainActivity.kt" -exec sed -i 's/io.flutter.embedding.android.FlutterActivity/io.flutter.embedding.android.FlutterFragmentActivity/g; s/: FlutterActivity()/: FlutterFragmentActivity()/g' {} +

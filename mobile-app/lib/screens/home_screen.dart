@@ -74,6 +74,18 @@ class _HomeScreenState extends State<HomeScreen> {
     final enabled = await Geolocator.isLocationServiceEnabled();
     if (mounted) setState(() => _gpsEnabled = enabled);
 
+    try {
+      final locRow = await Supabase.instance.client
+          .from('rep_locations')
+          .select('is_on_duty')
+          .eq('rep_id', widget.repId)
+          .maybeSingle();
+      if (mounted && locRow != null && locRow['is_on_duty'] == true) {
+        setState(() => _dutyActive = true);
+        _startBackgroundLocationWatcher();
+      }
+    } catch (_) {}
+
     _gpsServiceSub = Geolocator.getServiceStatusStream().listen((status) {
       final isOn = status == ServiceStatus.enabled;
       if (mounted) setState(() => _gpsEnabled = isOn);
