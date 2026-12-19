@@ -121,6 +121,22 @@ export default function RepsPage() {
     loadAll();
   };
 
+  const handleIgnorePinReset = async (rep: Rep) => {
+    const { error } = await supabase
+      .from("reps")
+      .update({
+        pin_reset_requested: false,
+        pin_reset_requested_at: null,
+      })
+      .eq("id", rep.id);
+
+    if (error) {
+      alert("Error dismissing notification: " + error.message);
+      return;
+    }
+    loadAll();
+  };
+
   const handleResetPin = async (rep: Rep) => {
     const newPin = window.prompt(
       `Enter new PIN for ${rep.full_name} (ETF: ${rep.employee_code}):`,
@@ -300,10 +316,21 @@ export default function RepsPage() {
                           {r.full_name}
                         </div>
                         {r.pin_reset_requested && (
-                          <span className="inline-flex items-center gap-1 mt-0.5 text-[11px] font-semibold text-amber-700">
-                            <AlertTriangle className="w-3 h-3" />
-                            Forgot PIN Reset Requested!
-                          </span>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
+                              <AlertTriangle className="w-3 h-3" />
+                              Forgot PIN Reset Requested!
+                            </span>
+                            {isAdmin && (
+                              <button
+                                onClick={() => handleIgnorePinReset(r)}
+                                className="px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 text-[10px] font-semibold transition"
+                                title="Dismiss only this rep's PIN reset notification"
+                              >
+                                Ignore
+                              </button>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className="px-4 py-3 text-slate-600">
