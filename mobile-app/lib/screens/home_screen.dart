@@ -11,6 +11,7 @@ import '../services/location_service.dart';
 import '../services/offline_queue_service.dart';
 import 'login_screen.dart';
 import 'qr_scanner_screen.dart';
+import 'rep_tabs_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final String repId;
@@ -30,6 +31,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String _checkType = 'check_in';
+  int _tabIndex = 0;
   int _pendingOffline = 0;
   List<Map<String, dynamic>> _recentScans = [];
   bool _loadingScans = true;
@@ -362,7 +364,13 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: RefreshIndicator(
+      body: _tabIndex == 1
+          ? BeatsTab(repId: widget.repId)
+          : _tabIndex == 2
+              ? OrdersTab(repId: widget.repId)
+              : _tabIndex == 3
+                  ? MoreTab(repId: widget.repId)
+                  : RefreshIndicator(
         onRefresh: _refreshAll,
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -598,6 +606,28 @@ class _HomeScreenState extends State<HomeScreen> {
               }),
           ],
         ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.qr_code_scanner),
+            label: 'Scan',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.route),
+            label: 'Beats',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.shopping_cart),
+            label: 'Order/Pay',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_customize),
+            label: 'More',
+          ),
+        ],
       ),
     );
   }
