@@ -10,6 +10,9 @@ import {
   LogOut,
   MapPin,
   QrCode,
+  Receipt,
+  Route,
+  ShoppingCart,
   Users,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
@@ -17,8 +20,11 @@ import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 const navItems = [
   { href: "/", label: "Live Monitor", icon: Activity },
   { href: "/dealers", label: "Dealers & QR", icon: QrCode },
+  { href: "/beats", label: "Beat Plans", icon: Route },
+  { href: "/orders", label: "Orders & Catalog", icon: ShoppingCart },
+  { href: "/expenses", label: "Expenses & Leaves", icon: Receipt },
   { href: "/reps", label: "Sales Reps", icon: Users },
-  { href: "/reports", label: "Scan Reports", icon: FileSpreadsheet },
+  { href: "/reports", label: "Reports & Att.", icon: FileSpreadsheet },
 ];
 
 export function Sidebar() {

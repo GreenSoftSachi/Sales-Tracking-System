@@ -37,7 +37,7 @@ export default function RepsPage() {
     username: "",
     full_name: "",
     password: "",
-    role: "viewer" as "admin" | "viewer",
+    role: "viewer" as "admin" | "manager" | "viewer",
   });
 
   const loadAll = useCallback(async () => {
@@ -484,12 +484,13 @@ export default function RepsPage() {
                 onChange={(e) =>
                   setUserForm({
                     ...userForm,
-                    role: e.target.value as "admin" | "viewer",
+                    role: e.target.value as "admin" | "manager" | "viewer",
                   })
                 }
                 className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"
               >
                 <option value="viewer">Supervisor / Viewer</option>
+                <option value="manager">Area Manager</option>
                 <option value="admin">Admin (Full Access)</option>
               </select>
               <button

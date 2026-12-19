@@ -23,6 +23,8 @@ export default function DealersPage() {
     latitude: "",
     longitude: "",
     geofence_radius_m: "25",
+    credit_limit: "0",
+    outstanding_balance: "0",
   });
 
   const loadDealers = useCallback(async () => {
@@ -61,6 +63,8 @@ export default function DealersPage() {
       latitude: "",
       longitude: "",
       geofence_radius_m: "25",
+      credit_limit: "0",
+      outstanding_balance: "0",
     });
     setShowForm(false);
   };
@@ -76,6 +80,8 @@ export default function DealersPage() {
       latitude: d.latitude != null ? String(d.latitude) : "",
       longitude: d.longitude != null ? String(d.longitude) : "",
       geofence_radius_m: String(d.geofence_radius_m ?? 25),
+      credit_limit: String(d.credit_limit ?? 0),
+      outstanding_balance: String(d.outstanding_balance ?? 0),
     });
     setShowForm(true);
   };
@@ -105,6 +111,8 @@ export default function DealersPage() {
       latitude: form.latitude ? parseFloat(form.latitude) : null,
       longitude: form.longitude ? parseFloat(form.longitude) : null,
       geofence_radius_m: parseInt(form.geofence_radius_m, 10) || 25,
+      credit_limit: parseFloat(form.credit_limit) || 0,
+      outstanding_balance: parseFloat(form.outstanding_balance) || 0,
     };
 
     const { error } = editingId
@@ -317,9 +325,16 @@ export default function DealersPage() {
                     {d.address ?? "-"}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-600">
-                    {d.latitude && d.longitude
-                      ? `${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)} (${d.geofence_radius_m}m)`
-                      : `Auto on 1st scan (${d.geofence_radius_m}m)`}
+                    <div>
+                      {d.latitude && d.longitude
+                        ? `${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)} (${d.geofence_radius_m}m)`
+                        : `Auto on 1st scan (${d.geofence_radius_m}m)`}
+                    </div>
+                    {(d.credit_limit || d.outstanding_balance) ? (
+                      <div className="text-[11px] text-amber-700 font-medium mt-0.5">
+                        Limit: Rs.{Number(d.credit_limit ?? 0).toLocaleString()} • Due: Rs.{Number(d.outstanding_balance ?? 0).toLocaleString()}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">

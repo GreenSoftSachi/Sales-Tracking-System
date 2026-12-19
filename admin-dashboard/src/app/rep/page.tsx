@@ -15,6 +15,7 @@ import {
   Store,
   XCircle,
 } from "lucide-react";
+import { RepExtras } from "@/components/RepExtras";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import type { Rep } from "@/lib/types";
 
@@ -75,6 +76,7 @@ export default function RepMobileWebPage() {
   const [gpsEnabled, setGpsEnabled] = useState<boolean>(true);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
   const [offlineCount, setOfflineCount] = useState<number>(0);
+  const [repTab, setRepTab] = useState<"scan" | "beats" | "orders" | "more">("scan");
 
   const [checkDisplay, setCheckDisplay] = useState(false);
   const [checkStock, setCheckStock] = useState(false);
@@ -1009,6 +1011,39 @@ export default function RepMobileWebPage() {
         </div>
       )}
 
+      {/* Tab Switcher (Clean Rep View) */}
+      <div className="grid grid-cols-4 gap-1 bg-slate-200/70 p-1 rounded-xl text-[11px] font-semibold">
+        {(
+          [
+            ["scan", "Scan"],
+            ["beats", "Beats"],
+            ["orders", "Order/Pay"],
+            ["more", "More"],
+          ] as const
+        ).map(([val, label]) => (
+          <button
+            key={val}
+            type="button"
+            onClick={() => setRepTab(val)}
+            className={`py-2 rounded-lg transition ${
+              repTab === val
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-600"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {repTab !== "scan" ? (
+        <RepExtras
+          rep={rep}
+          mode={repTab}
+          onMessage={(ok, title, details) => setFeedback({ ok, title, details })}
+        />
+      ) : (
+      <>
       {/* Check-in / Check-out */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-4">
         <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
@@ -1152,6 +1187,8 @@ export default function RepMobileWebPage() {
           Send Live GPS Location Now
         </button>
       </div>
+      </>
+      )}
     </div>
   );
 }

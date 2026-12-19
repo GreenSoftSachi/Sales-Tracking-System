@@ -249,9 +249,15 @@ export function LiveMap({
           icon: avatarIcon,
           zIndexOffset: 1000,
         });
+        const isOnline =
+          Date.now() - new Date(loc.updated_at).getTime() <= 10 * 60 * 1000;
+        const battText =
+          loc.battery_pct != null ? ` • 🔋 ${loc.battery_pct}%` : "";
+
         marker.bindPopup(
           `<div style="font-size:12px;">
             <strong>👤 ${repName}</strong> (${repObj?.employee_code ?? "-"})<br/>
+            Status: ${isOnline ? '<span style="color:#059669;font-weight:700;">● Online</span>' : '<span style="color:#64748b;font-weight:700;">● Offline</span>'}${battText}<br/>
             Last Ping: ${new Date(loc.updated_at).toLocaleString()}<br/>
             ${isMock ? '<span style="color:#dc2626;font-weight:bold;">⚠️ Mock GPS Detected</span>' : "✅ Live GPS Active"}
           </div>`

@@ -171,6 +171,48 @@ export default function LiveMonitorPage() {
     return last;
   }, [timeFilteredScans]);
 
+  const locByRep = useMemo(() => {
+    const m: Record<string, RepLocation> = {};
+    repLocations.forEach((l) => {
+      m[l.rep_id] = l;
+    });
+    return m;
+  }, [repLocations]);
+
+  const kmByRep = useMemo(() => {
+    const toRad = (d: number) => (d * Math.PI) / 180;
+    const haversineKm = (a: ScanRecord, b: ScanRecord) => {
+      const R = 6371;
+      const dLat = toRad(b.latitude - a.latitude);
+      const dLon = toRad(b.longitude - a.longitude);
+      const x =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(a.latitude)) *
+          Math.cos(toRad(b.latitude)) *
+          Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+    };
+    const grouped: Record<string, ScanRecord[]> = {};
+    [...timeFilteredScans]
+      .sort(
+        (a, b) =>
+          new Date(a.scanned_at).getTime() - new Date(b.scanned_at).getTime()
+      )
+      .forEach((s) => {
+        if (!grouped[s.rep_id]) grouped[s.rep_id] = [];
+        grouped[s.rep_id].push(s);
+      });
+    const out: Record<string, number> = {};
+    Object.entries(grouped).forEach(([id, arr]) => {
+      let sum = 0;
+      for (let i = 1; i < arr.length; i++) {
+        sum += haversineKm(arr[i - 1], arr[i]);
+      }
+      out[id] = sum;
+    });
+    return out;
+  }, [timeFilteredScans]);
+
   const activeRepsCount = new Set(timeFilteredScans.map((s) => s.rep_id)).size;
   const alertCount = timeFilteredScans.filter(
     (s) => !s.is_within_geofence || s.is_mock_location
@@ -411,6 +453,17 @@ export default function LiveMonitorPage() {
               const count = scansCountByRep[rep.id] ?? 0;
               const lastScan = lastScanByRep[rep.id];
               const isArrived = lastScan?.check_type === "check_in";
+              const loc = locByRep[rep.id];
+              const isOnline =
+                loc &&
+                Date.now() - new Date(loc.updated_at).getTime() <=
+                  10 * 60 * 1000;
+              const isIdleOver1h =
+                isArrived &&
+                lastScan &&
+                Date.now() - new Date(lastScan.scanned_at).getTime() >
+                  60 * 60 * 1000;
+              const km = kmByRep[rep.id] ?? 0;
 
               return (
                 <label
@@ -451,7 +504,26 @@ export default function LiveMonitorPage() {
                     </div>
                     <p className="text-[11px] text-slate-500 truncate">
                       ETF: {rep.employee_code} •{" "}
-                      {lastScan ? (
+                      <span
+                        className={
+                          isOnline
+                            ? "text-emerald-600 font-semibold"
+                            : "text-slate-400"
+                        }
+                      >
+                        {isOnline ? "● Online" : "○ Offline"}
+                      </span>
+                      {loc?.battery_pct != null && (
+                        <span> • 🔋{loc.battery_pct}%</span>
+                      )}
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate">
+                      {km.toFixed(1)} km •{" "}
+                      {isIdleOver1h ? (
+                        <span className="text-rose-600 font-bold">
+                          ⚠ Idle 1h+
+                        </span>
+                      ) : lastScan ? (
                         <span
                           className={
                             isArrived
