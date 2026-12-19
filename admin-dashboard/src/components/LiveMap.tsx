@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type LType from "leaflet";
-import type { Dealer, Rep, RepLocation, ScanRecord } from "@/lib/types";
+import type { BeatPlan, Dealer, Rep, RepLocation, ScanRecord } from "@/lib/types";
 
 export const REP_COLORS = [
   "#2563eb", // blue
@@ -29,6 +29,7 @@ export function getInitials(name: string): string {
 interface LiveMapProps {
   dealers: Dealer[];
   reps: Rep[];
+  beats: BeatPlan[];
   repColorMap: Record<string, string>;
   selectedRepIds: string[];
   repLocations: RepLocation[];
@@ -38,6 +39,7 @@ interface LiveMapProps {
 export function LiveMap({
   dealers,
   reps,
+  beats,
   repColorMap,
   selectedRepIds,
   repLocations,
@@ -117,8 +119,22 @@ export function LiveMap({
           icon: shopIcon,
         });
 
+        const beatForDealer = beats.find((b) => b.dealer_id === dealer.id);
+        const repIdForDealer =
+          beatForDealer?.rep_id ?? dealer.created_by_rep_id ?? null;
+        const assignedRep = repIdForDealer
+          ? reps.find((r) => r.id === repIdForDealer)
+          : null;
+
         marker.bindTooltip(
-          `<span style="font-size:11px;font-weight:600;color:#0f172a;">${dealer.shop_name}</span>`,
+          `<div style="line-height:1.25;">
+            <div style="font-size:11px;font-weight:700;color:#0f172a;">${dealer.dealer_code} • ${dealer.shop_name}</div>
+            ${
+              assignedRep
+                ? `<div style="font-size:10px;font-weight:600;color:#059669;">👤 ${assignedRep.full_name}</div>`
+                : ""
+            }
+          </div>`,
           {
             permanent: true,
             direction: "top",
@@ -303,7 +319,7 @@ export function LiveMap({
     }
 
     renderMarkers();
-  }, [dealers, reps, repColorMap, selectedRepIds, repLocations, scans]);
+  }, [dealers, reps, beats, repColorMap, selectedRepIds, repLocations, scans]);
 
   return (
     <div className="relative w-full h-[520px] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">

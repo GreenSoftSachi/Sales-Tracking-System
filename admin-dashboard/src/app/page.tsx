@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { getInitials, getRepColor, LiveMap } from "@/components/LiveMap";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { AttendanceRecord, Dealer, Rep, RepLocation, ScanRecord } from "@/lib/types";
+import type { AttendanceRecord, BeatPlan, Dealer, Rep, RepLocation, ScanRecord } from "@/lib/types";
 
 type TimeRange = "today" | "week" | "month" | "all";
 type StatusFilter = "any" | "arrived" | "completed" | "alerts";
@@ -24,6 +24,7 @@ export default function LiveMonitorPage() {
   const [dealers, setDealers] = useState<Dealer[]>([]);
   const [reps, setReps] = useState<Rep[]>([]);
   const [repLocations, setRepLocations] = useState<RepLocation[]>([]);
+  const [beats, setBeats] = useState<BeatPlan[]>([]);
   const [earlyAlerts, setEarlyAlerts] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [livePulse, setLivePulse] = useState(false);
@@ -46,7 +47,7 @@ export default function LiveMonitorPage() {
     }
 
     const todayIso = new Date().toISOString().slice(0, 10);
-    const [scansRes, dealersRes, repsRes, locsRes, attRes] = await Promise.all([
+    const [scansRes, dealersRes, repsRes, locsRes, attRes, beatsRes] = await Promise.all([
       supabase
         .from("scans")
         .select(
@@ -65,6 +66,10 @@ export default function LiveMonitorPage() {
         .eq("action", "end_day")
         .gte("recorded_at", `${todayIso}T00:00:00.000Z`)
         .ilike("notes", "%Early%"),
+      supabase
+        .from("beat_plans")
+        .select("rep_id, dealer_id")
+        .eq("plan_date", todayIso),
     ]);
 
     if (scansRes.data) setScans(scansRes.data as ScanRecord[]);
@@ -79,6 +84,7 @@ export default function LiveMonitorPage() {
     }
     if (locsRes.data) setRepLocations(locsRes.data as RepLocation[]);
     if (attRes.data) setEarlyAlerts(attRes.data as AttendanceRecord[]);
+    if (beatsRes.data) setBeats(beatsRes.data as BeatPlan[]);
     setLoading(false);
   }, [initializedSelection]);
 
@@ -598,6 +604,7 @@ export default function LiveMonitorPage() {
           <LiveMap
             dealers={dealers}
             reps={reps}
+            beats={beats}
             repColorMap={repColorMap}
             selectedRepIds={selectedRepIds}
             repLocations={repLocations}
