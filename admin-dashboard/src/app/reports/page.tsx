@@ -1,14 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Download, ExternalLink, Filter } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Clock, Download, ExternalLink, Filter } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { Dealer, Rep, ScanRecord } from "@/lib/types";
+import type { AttendanceRecord, Dealer, Rep, ScanRecord } from "@/lib/types";
+
+function formatDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.round(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
 
 export default function ReportsPage() {
   const [scans, setScans] = useState<ScanRecord[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [reps, setReps] = useState<Rep[]>([]);
   const [dealers, setDealers] = useState<Dealer[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const [repFilter, setRepFilter] = useState("");
   const [dealerFilter, setDealerFilter] = useState("");
@@ -16,6 +28,9 @@ export default function ReportsPage() {
   const [alertsOnly, setAlertsOnly] = useState(false);
 
   const loadAll = useCallback(async () => {
+    const role = localStorage.getItem("fieldtrack_dashboard_role") ?? "viewer";
+    setIsAdmin(role === "admin");
+
     if (!isSupabaseConfigured) return;
 
     let query = supabase
@@ -24,7 +39,7 @@ export default function ReportsPage() {
         "*, reps(id, full_name, employee_code, phone), dealers(id, dealer_code, shop_name, owner_name, address)"
       )
       .order("scanned_at", { ascending: false })
-      .limit(200);
+      .limit(300);
 
     if (repFilter) query = query.eq("rep_id", repFilter);
     if (dealerFilter) query = query.eq("dealer_id", dealerFilter);
@@ -34,10 +49,15 @@ export default function ReportsPage() {
         .lte("scanned_at", `${dateFilter}T23:59:59.999Z`);
     }
 
-    const [scansRes, repsRes, dealersRes] = await Promise.all([
+    const [scansRes, repsRes, dealersRes, attRes] = await Promise.all([
       query,
       supabase.from("reps").select("*").order("full_name"),
       supabase.from("dealers").select("*").order("shop_name"),
+      supabase
+        .from("attendance")
+        .select("*, reps(id, full_name, employee_code)")
+        .order("recorded_at", { ascending: false })
+        .limit(50),
     ]);
 
     if (scansRes.data) {
@@ -50,11 +70,35 @@ export default function ReportsPage() {
     }
     if (repsRes.data) setReps(repsRes.data as Rep[]);
     if (dealersRes.data) setDealers(dealersRes.data as Dealer[]);
+    if (attRes.data) setAttendance(attRes.data as AttendanceRecord[]);
   }, [repFilter, dealerFilter, dateFilter, alertsOnly]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Compute duration between each check_in and its corresponding check_out
+  const durationByScanId = useMemo(() => {
+    const map: Record<string, string> = {};
+    const chrono = [...scans].sort(
+      (a, b) =>
+        new Date(a.scanned_at).getTime() - new Date(b.scanned_at).getTime()
+    );
+    const openCheckIn: Record<string, ScanRecord> = {};
+
+    for (const s of chrono) {
+      const key = `${s.rep_id}:${s.dealer_id}`;
+      if (s.check_type === "check_in") {
+        openCheckIn[key] = s;
+      } else if (s.check_type === "check_out" && openCheckIn[key]) {
+        const start = new Date(openCheckIn[key].scanned_at).getTime();
+        const end = new Date(s.scanned_at).getTime();
+        map[s.id] = formatDuration(end - start);
+        delete openCheckIn[key];
+      }
+    }
+    return map;
+  }, [scans]);
 
   const exportCsv = () => {
     const headers = [
@@ -63,9 +107,11 @@ export default function ReportsPage() {
       "Rep",
       "Dealer",
       "Check Type",
+      "Visit Duration",
       "Distance (m)",
       "Within Geofence",
       "Mock GPS",
+      "Notes / Checklist",
       "Latitude",
       "Longitude",
     ];
@@ -77,9 +123,11 @@ export default function ReportsPage() {
         s.reps?.full_name ?? "",
         s.dealers?.shop_name ?? "",
         s.check_type,
+        durationByScanId[s.id] ?? "",
         s.distance_m ?? "",
         s.is_within_geofence ? "Yes" : "No",
         s.is_mock_location ? "YES" : "No",
+        s.notes ?? "",
         s.latitude,
         s.longitude,
       ];
@@ -100,20 +148,24 @@ export default function ReportsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">Scan Reports</h2>
+          <h2 className="text-2xl font-bold text-slate-900">
+            Scan & Attendance Reports
+          </h2>
           <p className="text-sm text-slate-500">
-            Filter visit history by date, rep, dealer, or GPS alerts
+            Visit durations, checklists/notes, daily attendance & GPS alerts
           </p>
         </div>
 
-        <button
-          onClick={exportCsv}
-          disabled={scans.length === 0}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
-        >
-          <Download className="w-4 h-4" />
-          Download CSV
-        </button>
+        {isAdmin && (
+          <button
+            onClick={exportCsv}
+            disabled={scans.length === 0}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" />
+            Download CSV
+          </button>
+        )}
       </div>
 
       {/* Filters */}
@@ -184,9 +236,10 @@ export default function ReportsPage() {
                 <th className="px-4 py-3">Date & Time</th>
                 <th className="px-4 py-3">Rep</th>
                 <th className="px-4 py-3">Dealer / Shop</th>
-                <th className="px-4 py-3">Distance</th>
+                <th className="px-4 py-3">Type / Duration</th>
+                <th className="px-4 py-3">Checklist / Notes</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Location</th>
+                <th className="px-4 py-3">Map</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -199,8 +252,19 @@ export default function ReportsPage() {
                     {s.reps?.full_name ?? "-"}
                   </td>
                   <td className="px-4 py-3">{s.dealers?.shop_name ?? "-"}</td>
-                  <td className="px-4 py-3">
-                    {s.distance_m != null ? `${Math.round(s.distance_m)} m` : "-"}
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <span className="font-medium capitalize">
+                      {s.check_type.replace("_", " ")}
+                    </span>
+                    {durationByScanId[s.id] && (
+                      <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                        <Clock className="w-3 h-3" />
+                        {durationByScanId[s.id]}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-600 max-w-[200px]">
+                    {s.notes ?? "-"}
                   </td>
                   <td className="px-4 py-3">
                     {s.is_mock_location
@@ -224,10 +288,78 @@ export default function ReportsPage() {
               {scans.length === 0 && (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="px-4 py-8 text-center text-slate-500"
                   >
                     No matching scans found.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Daily Attendance Log */}
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="p-4 border-b border-slate-200">
+          <h3 className="font-semibold text-slate-900 text-sm">
+            Daily Attendance (Start Day / End Day)
+          </h3>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+              <tr>
+                <th className="px-4 py-3">Date & Time</th>
+                <th className="px-4 py-3">Rep</th>
+                <th className="px-4 py-3">Action</th>
+                <th className="px-4 py-3">Map</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {attendance.map((a) => (
+                <tr key={a.id}>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {new Date(a.recorded_at).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 font-medium">
+                    {a.reps?.full_name ?? "-"} ({a.reps?.employee_code ?? "-"})
+                  </td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${
+                        a.action === "start_day"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-slate-200 text-slate-800"
+                      }`}
+                    >
+                      {a.action === "start_day" ? "Started Day" : "Ended Day"}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    {a.latitude != null && a.longitude != null ? (
+                      <a
+                        href={`https://www.google.com/maps?q=${a.latitude},${a.longitude}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-blue-600 hover:underline text-xs"
+                      >
+                        Map <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : (
+                      "-"
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {attendance.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={4}
+                    className="px-4 py-6 text-center text-xs text-slate-500"
+                  >
+                    No attendance records yet.
                   </td>
                 </tr>
               )}

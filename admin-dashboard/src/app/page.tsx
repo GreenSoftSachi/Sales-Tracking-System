@@ -32,8 +32,13 @@ export default function LiveMonitorPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRepIds, setSelectedRepIds] = useState<string[]>([]);
   const [initializedSelection, setInitializedSelection] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [showUnvisited, setShowUnvisited] = useState(false);
 
   const fetchData = useCallback(async () => {
+    const role = localStorage.getItem("fieldtrack_dashboard_role") ?? "viewer";
+    setIsAdmin(role === "admin");
+
     if (!isSupabaseConfigured) {
       setLoading(false);
       return;
@@ -171,6 +176,15 @@ export default function LiveMonitorPage() {
     (s) => !s.is_within_geofence || s.is_mock_location
   ).length;
 
+  const visitedDealerIds = useMemo(
+    () => new Set(timeFilteredScans.map((s) => s.dealer_id)),
+    [timeFilteredScans]
+  );
+  const unvisitedDealers = useMemo(
+    () => dealers.filter((d) => !visitedDealerIds.has(d.id)),
+    [dealers, visitedDealerIds]
+  );
+
   const exportCsv = () => {
     const headers = [
       "Date & Time",
@@ -272,14 +286,16 @@ export default function LiveMonitorPage() {
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
           </button>
-          <button
-            onClick={exportCsv}
-            disabled={filteredScans.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
-          </button>
+          {isAdmin && (
+            <button
+              onClick={exportCsv}
+              disabled={filteredScans.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+          )}
         </div>
       </div>
 
@@ -299,13 +315,19 @@ export default function LiveMonitorPage() {
           </div>
           <Users className="w-5 h-5 text-blue-500" />
         </div>
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setShowUnvisited((v) => !v)}
+          className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between text-left hover:bg-slate-50"
+        >
           <div>
-            <p className="text-xs text-slate-500">Registered Dealers</p>
-            <p className="text-xl font-bold mt-0.5">{dealers.length}</p>
+            <p className="text-xs text-slate-500">Unvisited Shops</p>
+            <p className="text-xl font-bold mt-0.5 text-amber-600">
+              {unvisitedDealers.length} / {dealers.length}
+            </p>
           </div>
-          <Store className="w-5 h-5 text-indigo-500" />
-        </div>
+          <Store className="w-5 h-5 text-amber-500" />
+        </button>
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
           <div>
             <p className="text-xs text-slate-500">GPS / Range Alerts</p>
@@ -314,6 +336,24 @@ export default function LiveMonitorPage() {
           <AlertTriangle className="w-5 h-5 text-rose-500" />
         </div>
       </div>
+
+      {showUnvisited && unvisitedDealers.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs">
+          <p className="font-bold text-amber-900 mb-2">
+            Unvisited Shops ({timeRange}): {unvisitedDealers.length}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {unvisitedDealers.map((d) => (
+              <span
+                key={d.id}
+                className="px-2 py-1 rounded-md bg-white border border-amber-200 text-slate-800 font-medium"
+              >
+                {d.shop_name} ({d.dealer_code})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Main Split View: Left Rep Panel + Right Live Route Map */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

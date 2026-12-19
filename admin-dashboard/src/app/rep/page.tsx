@@ -76,6 +76,11 @@ export default function RepMobileWebPage() {
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
   const [offlineCount, setOfflineCount] = useState<number>(0);
 
+  const [checkDisplay, setCheckDisplay] = useState(false);
+  const [checkStock, setCheckStock] = useState(false);
+  const [checkOrder, setCheckOrder] = useState(false);
+  const [visitNotes, setVisitNotes] = useState("");
+
   const scannerRef = useRef<unknown>(null);
   const watchIdRef = useRef<number | null>(null);
   const autoCheckoutTriggeredRef = useRef(false);
@@ -428,6 +433,13 @@ export default function RepMobileWebPage() {
       setGpsErrorMsg(null);
 
       const cleanToken = qrToken.trim();
+      const checklistParts: string[] = [];
+      if (checkDisplay) checklistParts.push("Display OK");
+      if (checkStock) checklistParts.push("Stock Checked");
+      if (checkOrder) checklistParts.push("Order Taken");
+      if (visitNotes.trim()) checklistParts.push(visitNotes.trim());
+      const combinedNotes = checklistParts.length > 0 ? checklistParts.join(" | ") : null;
+
       const payload: Record<string, unknown> = {
         p_qr_token: cleanToken,
         p_rep_id: rep.id,
@@ -437,6 +449,7 @@ export default function RepMobileWebPage() {
         p_is_mock_location: false,
         p_check_type: checkType,
         p_device_info: "mobile-web",
+        p_notes: combinedNotes,
       };
 
       // Offline mode: queue checkout of previous shop (if switching) + new scan
@@ -593,6 +606,36 @@ export default function RepMobileWebPage() {
         });
       }
     }, 100);
+  };
+
+  const recordAttendance = async (action: "start_day" | "end_day") => {
+    if (!rep) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const pos = await getGpsPosition();
+      const { error } = await supabase.from("attendance").insert({
+        rep_id: rep.id,
+        action,
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+      });
+      if (error) throw new Error(error.message);
+
+      setFeedback({
+        ok: true,
+        title: action === "start_day" ? "Day Started!" : "Day Ended!",
+        details: `Attendance recorded at ${new Date().toLocaleTimeString()} with GPS.`,
+      });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        title: "Attendance Failed",
+        details: err instanceof Error ? err.message : "Could not record attendance.",
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const sendLiveLocationPing = async () => {
@@ -1020,6 +1063,67 @@ export default function RepMobileWebPage() {
         <p className="text-[11px] text-center text-slate-500">
           Works Online & Offline • GPS stays active & auto-syncs when online.
         </p>
+
+        {/* Shop Visit Checklist & Notes */}
+        <div className="pt-3 border-t border-slate-100 space-y-2">
+          <p className="text-xs font-semibold text-slate-700">
+            Shop Visit Checklist (attached to next scan)
+          </p>
+          <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+            <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={checkDisplay}
+                onChange={(e) => setCheckDisplay(e.target.checked)}
+              />
+              Display
+            </label>
+            <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={checkStock}
+                onChange={(e) => setCheckStock(e.target.checked)}
+              />
+              Stock
+            </label>
+            <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={checkOrder}
+                onChange={(e) => setCheckOrder(e.target.checked)}
+              />
+              Order
+            </label>
+          </div>
+          <input
+            type="text"
+            placeholder="Optional visit notes..."
+            value={visitNotes}
+            onChange={(e) => setVisitNotes(e.target.value)}
+            className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs"
+          />
+        </div>
+      </div>
+
+      {/* Daily Attendance (Start Day / End Day) */}
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2">
+        <p className="text-sm font-semibold text-slate-900">Daily Attendance</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => recordAttendance("start_day")}
+            disabled={busy || !gpsEnabled}
+            className="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50"
+          >
+            Start Day
+          </button>
+          <button
+            onClick={() => recordAttendance("end_day")}
+            disabled={busy || !gpsEnabled}
+            className="py-2.5 rounded-xl bg-slate-800 text-white text-xs font-semibold hover:bg-slate-900 disabled:opacity-50"
+          >
+            End Day
+          </button>
+        </div>
       </div>
 
       {/* Live Location Ping */}

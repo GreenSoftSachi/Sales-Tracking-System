@@ -313,6 +313,23 @@ drop policy if exists "Allow all access to dashboard_users" on public.dashboard_
 create policy "Allow all access to dashboard_users" on public.dashboard_users for all to anon, authenticated using (true) with check (true);
 grant all on table public.dashboard_users to anon, authenticated;
 
+-- 6. DAILY ATTENDANCE TABLE (Start Day / End Day)
+create table if not exists public.attendance (
+  id uuid primary key default gen_random_uuid(),
+  rep_id uuid not null references public.reps(id) on delete cascade,
+  action text not null check (action in ('start_day', 'end_day')),
+  recorded_at timestamptz not null default now(),
+  latitude double precision,
+  longitude double precision,
+  notes text
+);
+
+create index if not exists idx_attendance_recorded_at on public.attendance (recorded_at desc);
+alter table public.attendance enable row level security;
+drop policy if exists "Allow all access to attendance" on public.attendance;
+create policy "Allow all access to attendance" on public.attendance for all to anon, authenticated using (true) with check (true);
+grant all on table public.attendance to anon, authenticated;
+
 -- ============================================================================
 -- SAMPLE SEED DATA (Optional - helps you test immediately)
 -- ============================================================================

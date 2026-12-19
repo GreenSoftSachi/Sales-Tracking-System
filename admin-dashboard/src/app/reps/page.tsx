@@ -8,6 +8,7 @@ import {
   KeyRound,
   Plus,
   Shield,
+  Trash2,
   UserCheck,
   UserX,
 } from "lucide-react";
@@ -105,6 +106,18 @@ export default function RepsPage() {
       .from("reps")
       .update({ is_active: !rep.is_active })
       .eq("id", rep.id);
+    loadAll();
+  };
+
+  const handleDeleteRep = async (rep: Rep) => {
+    if (!window.confirm(`Delete rep "${rep.full_name}" (ETF: ${rep.employee_code})?`)) {
+      return;
+    }
+    const { error } = await supabase.from("reps").delete().eq("id", rep.id);
+    if (error) {
+      alert("Error deleting rep: " + error.message);
+      return;
+    }
     loadAll();
   };
 
@@ -347,12 +360,21 @@ export default function RepsPage() {
                       </td>
                       {isAdmin && (
                         <td className="px-4 py-3">
-                          <button
-                            onClick={() => toggleActive(r)}
-                            className="text-xs font-medium text-blue-600 hover:underline"
-                          >
-                            {r.is_active ? "Deactivate" : "Approve / Activate"}
-                          </button>
+                          <div className="flex items-center gap-3">
+                            <button
+                              onClick={() => toggleActive(r)}
+                              className="text-xs font-medium text-blue-600 hover:underline"
+                            >
+                              {r.is_active ? "Deactivate" : "Approve / Activate"}
+                            </button>
+                            <button
+                              onClick={() => handleDeleteRep(r)}
+                              className="text-rose-600 hover:text-rose-800"
+                              title="Delete Rep"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       )}
                     </tr>

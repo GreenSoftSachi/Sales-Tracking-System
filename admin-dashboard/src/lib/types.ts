@@ -23,6 +23,17 @@ export interface DashboardUser {
   created_at: string;
 }
 
+export interface AttendanceRecord {
+  id: string;
+  rep_id: string;
+  action: "start_day" | "end_day";
+  recorded_at: string;
+  latitude: number | null;
+  longitude: number | null;
+  notes: string | null;
+  reps?: Pick<Rep, "id" | "full_name" | "employee_code">;
+}
+
 export interface Dealer {
   id: string;
   dealer_code: string;
