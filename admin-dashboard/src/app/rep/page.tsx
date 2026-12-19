@@ -84,6 +84,7 @@ export default function RepMobileWebPage() {
   const [activeVisit, setActiveVisit] = useState<ActiveVisit | null>(null);
   const [liveDistanceM, setLiveDistanceM] = useState<number | null>(null);
   const [gpsEnabled, setGpsEnabled] = useState<boolean>(true);
+  const [dutyActive, setDutyActive] = useState<boolean>(false);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
   const [offlineCount, setOfflineCount] = useState<number>(0);
 
@@ -688,18 +689,34 @@ export default function RepMobileWebPage() {
     setFeedback(null);
     try {
       const pos = await getGpsPosition();
+      const isEarlyEnd = action === "end_day" && new Date().getHours() < 19;
       const { error } = await supabase.from("attendance").insert({
         rep_id: rep.id,
         action,
         latitude: pos.coords.latitude,
         longitude: pos.coords.longitude,
+        notes: isEarlyEnd ? "Early Off-Duty (Before 7:00 PM)" : null,
       });
       if (error) throw new Error(error.message);
 
+      const isOnDuty = action === "start_day";
+      await supabase.from("rep_locations").upsert({
+        rep_id: rep.id,
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracy_m: pos.coords.accuracy,
+        is_on_duty: isOnDuty,
+        is_mock_location: false,
+        updated_at: new Date().toISOString(),
+      });
+      setDutyActive(isOnDuty);
+
       setFeedback({
-        ok: true,
-        title: action === "start_day" ? "Day Started!" : "Day Ended!",
-        details: `Attendance recorded at ${new Date().toLocaleTimeString()} with GPS.`,
+        ok: isOnDuty,
+        title: isOnDuty ? "Duty Started (Online)!" : "Duty Ended (Offline)!",
+        details: isEarlyEnd
+          ? "Ended before 7:00 PM — Early Off-Duty alert sent to Admin."
+          : `Attendance recorded at ${new Date().toLocaleTimeString()} with GPS.`,
       });
     } catch (err) {
       setFeedback({
@@ -965,11 +982,17 @@ export default function RepMobileWebPage() {
               <span>ETF: {rep.employee_code}</span>
               <span>•</span>
               <span
-                className={`inline-flex items-center gap-1 font-medium ${
-                  gpsEnabled ? "text-emerald-400" : "text-rose-400"
+                className={`inline-flex items-center gap-1 font-bold ${
+                  dutyActive && new Date().getHours() < 19
+                    ? "text-emerald-400"
+                    : "text-rose-400"
                 }`}
               >
                 <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
+                {dutyActive && new Date().getHours() < 19 ? "ONLINE" : "OFFLINE"}
+              </span>
+              <span>•</span>
+              <span className={gpsEnabled ? "text-emerald-300" : "text-rose-300"}>
                 {gpsEnabled ? "GPS ON" : "GPS OFF"}
               </span>
             </div>
@@ -1002,21 +1025,21 @@ export default function RepMobileWebPage() {
         </button>
       </div>
 
-      {/* UI #1: 2x2 QUICK ACTION TILES */}
+      {/* UI #1: 2x2 QUICK ACTION TILES (#1 = New Dealer Reg) */}
       <div className="grid grid-cols-2 gap-2.5">
         <button
           type="button"
-          onClick={() => setRepTab("scan")}
+          onClick={() => setRepTab("more")}
           className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition ${
-            repTab === "scan"
+            repTab === "more"
               ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
               : "bg-white text-slate-900 border-slate-200"
           }`}
         >
-          <QrCode className="w-5 h-5 shrink-0" />
+          <Store className="w-5 h-5 shrink-0" />
           <div>
-            <p className="text-xs font-bold">QR Scan</p>
-            <p className="text-[10px] opacity-80">Check-In / Out</p>
+            <p className="text-xs font-bold">New Dealer Reg</p>
+            <p className="text-[10px] opacity-80">Add Shop + GPS</p>
           </div>
         </button>
 

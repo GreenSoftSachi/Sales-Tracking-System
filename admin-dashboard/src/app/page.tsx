@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { getInitials, getRepColor, LiveMap } from "@/components/LiveMap";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { Dealer, Rep, RepLocation, ScanRecord } from "@/lib/types";
+import type { AttendanceRecord, Dealer, Rep, RepLocation, ScanRecord } from "@/lib/types";
 
 type TimeRange = "today" | "week" | "month" | "all";
 type StatusFilter = "any" | "arrived" | "completed" | "alerts";
@@ -24,6 +24,7 @@ export default function LiveMonitorPage() {
   const [dealers, setDealers] = useState<Dealer[]>([]);
   const [reps, setReps] = useState<Rep[]>([]);
   const [repLocations, setRepLocations] = useState<RepLocation[]>([]);
+  const [earlyAlerts, setEarlyAlerts] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [livePulse, setLivePulse] = useState(false);
 
@@ -44,7 +45,8 @@ export default function LiveMonitorPage() {
       return;
     }
 
-    const [scansRes, dealersRes, repsRes, locsRes] = await Promise.all([
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const [scansRes, dealersRes, repsRes, locsRes, attRes] = await Promise.all([
       supabase
         .from("scans")
         .select(
@@ -57,6 +59,12 @@ export default function LiveMonitorPage() {
       supabase
         .from("rep_locations")
         .select("*, reps(id, full_name, employee_code, phone)"),
+      supabase
+        .from("attendance")
+        .select("*, reps(id, full_name, employee_code)")
+        .eq("action", "end_day")
+        .gte("recorded_at", `${todayIso}T00:00:00.000Z`)
+        .ilike("notes", "%Early%"),
     ]);
 
     if (scansRes.data) setScans(scansRes.data as ScanRecord[]);
@@ -70,6 +78,7 @@ export default function LiveMonitorPage() {
       }
     }
     if (locsRes.data) setRepLocations(locsRes.data as RepLocation[]);
+    if (attRes.data) setEarlyAlerts(attRes.data as AttendanceRecord[]);
     setLoading(false);
   }, [initializedSelection]);
 
@@ -341,6 +350,22 @@ export default function LiveMonitorPage() {
         </div>
       </div>
 
+      {earlyAlerts.length > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-900 space-y-1">
+          <p className="font-bold flex items-center gap-1.5 text-rose-700">
+            <AlertTriangle className="w-4 h-4" />
+            Early Off-Duty Alert (Ended Day before 7:00 PM)
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {earlyAlerts.map((a) => (
+              <span key={a.id} className="px-2 py-0.5 rounded bg-white border border-rose-200 font-medium">
+                {a.reps?.full_name} ({new Date(a.recorded_at).toLocaleTimeString()})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Compact KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
@@ -455,9 +480,7 @@ export default function LiveMonitorPage() {
               const isArrived = lastScan?.check_type === "check_in";
               const loc = locByRep[rep.id];
               const isOnline =
-                loc &&
-                Date.now() - new Date(loc.updated_at).getTime() <=
-                  10 * 60 * 1000;
+                loc?.is_on_duty === true && new Date().getHours() < 19;
               const isIdleOver1h =
                 isArrived &&
                 lastScan &&
@@ -508,10 +531,10 @@ export default function LiveMonitorPage() {
                         className={
                           isOnline
                             ? "text-emerald-600 font-semibold"
-                            : "text-slate-400"
+                            : "text-rose-600 font-semibold"
                         }
                       >
-                        {isOnline ? "● Online" : "○ Offline"}
+                        {isOnline ? "● Online" : "● Offline"}
                       </span>
                       {loc?.battery_pct != null && (
                         <span> • 🔋{loc.battery_pct}%</span>

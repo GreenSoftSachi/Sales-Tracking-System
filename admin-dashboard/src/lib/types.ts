@@ -83,6 +83,7 @@ export interface RepLocation {
   longitude: number;
   accuracy_m: number | null;
   battery_pct?: number | null;
+  is_on_duty?: boolean;
   is_mock_location: boolean;
   updated_at: string;
   reps?: Pick<Rep, "id" | "full_name" | "employee_code" | "phone">;
@@ -116,7 +117,7 @@ export interface Collection {
   rep_id: string;
   dealer_id: string;
   amount: number;
-  method: "cash" | "cheque" | "credit";
+  method: "cash" | "cheque" | "credit" | "bank_transfer" | "pending";
   reference_no: string | null;
   notes: string | null;
   collected_at: string;

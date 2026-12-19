@@ -73,6 +73,7 @@ create table if not exists public.rep_locations (
   longitude double precision not null,
   accuracy_m double precision,
   battery_pct integer,
+  is_on_duty boolean not null default false,
   is_mock_location boolean not null default false,
   updated_at timestamptz not null default now()
 );
@@ -142,7 +143,7 @@ create table if not exists public.collections (
   rep_id uuid not null references public.reps(id) on delete cascade,
   dealer_id uuid not null references public.dealers(id) on delete cascade,
   amount numeric not null default 0,
-  method text not null default 'cash' check (method in ('cash', 'cheque', 'credit')),
+  method text not null default 'cash' check (method in ('cash', 'cheque', 'credit', 'bank_transfer', 'pending')),
   reference_no text,
   notes text,
   collected_at timestamptz not null default now()
@@ -221,7 +222,12 @@ $$;
 
 alter table public.scans add column if not exists photo_url text;
 alter table public.rep_locations add column if not exists battery_pct integer;
+alter table public.rep_locations add column if not exists is_on_duty boolean not null default false;
 alter table public.attendance add column if not exists selfie_url text;
+
+-- Allow bank_transfer & pending in collections.method
+alter table public.collections drop constraint if exists collections_method_check;
+alter table public.collections add constraint collections_method_check check (method in ('cash', 'cheque', 'credit', 'bank_transfer', 'pending'));
 
 -- ============================================================================
 -- HELPER FUNCTION: Haversine distance in meters

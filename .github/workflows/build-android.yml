@@ -27,6 +27,20 @@ jobs:
         working-directory: mobile-app
         run: |
           flutter create . --platforms=android
+          # Generate RouteForce Logo #4 Android launcher icons (Force Bolt)
+          cat << 'EOF' > /tmp/logo4.svg
+          <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+            <rect width="64" height="64" rx="14" fill="#18181B"/>
+            <circle cx="32" cy="32" r="20" fill="none" stroke="#F59E0B" stroke-width="3"/>
+            <path d="M35 17L23 34H32L29 47L41 30H32L35 17Z" fill="#F59E0B"/>
+          </svg>
+          EOF
+          for pair in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            dir="android/app/src/main/res/mipmap-${pair%%:*}"
+            sz="${pair##*:}"
+            mkdir -p "$dir"
+            convert -background none /tmp/logo4.svg -resize "${sz}x${sz}" "$dir/ic_launcher.png" || true
+          done
           # Switch MainActivity to FlutterFragmentActivity for local_auth fingerprint support
           find android/app/src -name "MainActivity.kt" -exec sed -i 's/io.flutter.embedding.android.FlutterActivity/io.flutter.embedding.android.FlutterFragmentActivity/g; s/: FlutterActivity()/: FlutterFragmentActivity()/g' {} +
           # Ensure Kotlin plugin is up-to-date for latest geolocator & mobile_scanner

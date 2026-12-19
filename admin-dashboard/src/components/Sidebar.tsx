@@ -169,7 +169,7 @@ export function Sidebar() {
               href={item.href}
               className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
                 active
-                  ? "bg-amber-500 text-slate-950 font-semibold"
+                  ? "bg-emerald-500 text-slate-950 font-semibold"
                   : "text-slate-300 hover:bg-slate-800 hover:text-white"
               }`}
             >

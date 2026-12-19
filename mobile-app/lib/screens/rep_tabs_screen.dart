@@ -383,7 +383,13 @@ class _OrdersTabState extends State<OrdersTab> {
                           DropdownMenuItem(
                               value: 'cheque', child: Text('Cheque')),
                           DropdownMenuItem(
+                              value: 'bank_transfer',
+                              child: Text('Bank Transfer')),
+                          DropdownMenuItem(
                               value: 'credit', child: Text('Credit')),
+                          DropdownMenuItem(
+                              value: 'pending',
+                              child: Text('Pending Payment')),
                         ],
                         onChanged: (v) =>
                             setState(() => _colMethod = v ?? 'cash'),

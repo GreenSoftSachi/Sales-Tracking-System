@@ -101,15 +101,19 @@ export default function ExpensesPage() {
                         <div className="flex gap-1.5">
                           <button
                             onClick={() => setExpenseStatus(ex.id, "approved")}
-                            className="p-1.5 rounded bg-emerald-100 text-emerald-800"
+                            className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-100 hover:bg-emerald-600 text-emerald-800 hover:text-white text-xs font-semibold transition"
+                            title="Approve Expense"
                           >
                             <Check className="w-3.5 h-3.5" />
+                            <span className="hidden group-hover:inline">Approve</span>
                           </button>
                           <button
                             onClick={() => setExpenseStatus(ex.id, "rejected")}
-                            className="p-1.5 rounded bg-rose-100 text-rose-800"
+                            className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-100 hover:bg-rose-600 text-rose-800 hover:text-white text-xs font-semibold transition"
+                            title="Reject Expense"
                           >
                             <X className="w-3.5 h-3.5" />
+                            <span className="hidden group-hover:inline">Reject</span>
                           </button>
                         </div>
                       </td>
@@ -161,15 +165,19 @@ export default function ExpensesPage() {
                       <div className="flex gap-1.5">
                         <button
                           onClick={() => setLeaveStatus(lv.id, "approved")}
-                          className="p-1.5 rounded bg-emerald-100 text-emerald-800"
+                          className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-100 hover:bg-emerald-600 text-emerald-800 hover:text-white text-xs font-semibold transition"
+                          title="Approve Leave"
                         >
                           <Check className="w-3.5 h-3.5" />
+                          <span className="hidden group-hover:inline">Approve</span>
                         </button>
                         <button
                           onClick={() => setLeaveStatus(lv.id, "rejected")}
-                          className="p-1.5 rounded bg-rose-100 text-rose-800"
+                          className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-100 hover:bg-rose-600 text-rose-800 hover:text-white text-xs font-semibold transition"
+                          title="Reject Leave"
                         >
                           <X className="w-3.5 h-3.5" />
+                          <span className="hidden group-hover:inline">Reject</span>
                         </button>
                       </div>
                     </td>

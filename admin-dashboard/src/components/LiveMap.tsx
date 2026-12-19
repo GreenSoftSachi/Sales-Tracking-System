@@ -211,16 +211,20 @@ export function LiveMap({
           ? `<img src="${avatarUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:9999px;" />`
           : initials;
 
+        const nowHour = new Date().getHours();
+        const isOnDuty = loc.is_on_duty === true && nowHour < 19;
+        const ringColor = isMock ? "#dc2626" : isOnDuty ? "#10b981" : "#dc2626";
+
         const avatarIcon = L.divIcon({
           className: "rep-avatar-icon",
           html: `<div style="position:relative;display:flex;flex-direction:column;align-items:center;">
             <div style="
-              width: 38px;
-              height: 38px;
+              width: 40px;
+              height: 40px;
               border-radius: 9999px;
-              background: ${isMock ? "#dc2626" : color};
+              background: ${color};
               color: #ffffff;
-              border: 3px solid ${isMock ? "#dc2626" : "#ffffff"};
+              border: 4px solid ${ringColor};
               overflow: hidden;
               font-weight: 800;
               font-size: 12px;
@@ -239,27 +243,25 @@ export function LiveMap({
               border-radius: 9999px;
               white-space: nowrap;
               box-shadow: 0 1px 4px rgba(0,0,0,0.25);
-            ">★ ${repName}</div>
+            ">${isOnDuty ? "🟢" : "🔴"} ${repName}</div>
           </div>`,
-          iconSize: [80, 52],
-          iconAnchor: [40, 17],
+          iconSize: [90, 56],
+          iconAnchor: [45, 20],
         });
 
         const marker = L.marker([loc.latitude, loc.longitude], {
           icon: avatarIcon,
           zIndexOffset: 1000,
         });
-        const isOnline =
-          Date.now() - new Date(loc.updated_at).getTime() <= 10 * 60 * 1000;
         const battText =
           loc.battery_pct != null ? ` • 🔋 ${loc.battery_pct}%` : "";
 
         marker.bindPopup(
           `<div style="font-size:12px;">
             <strong>👤 ${repName}</strong> (${repObj?.employee_code ?? "-"})<br/>
-            Status: ${isOnline ? '<span style="color:#059669;font-weight:700;">● Online</span>' : '<span style="color:#64748b;font-weight:700;">● Offline</span>'}${battText}<br/>
+            Duty: ${isOnDuty ? '<span style="color:#059669;font-weight:700;">● Online (On Duty)</span>' : '<span style="color:#dc2626;font-weight:700;">● Offline (Off Duty)</span>'}${battText}<br/>
             Last Ping: ${new Date(loc.updated_at).toLocaleString()}<br/>
-            ${isMock ? '<span style="color:#dc2626;font-weight:bold;">⚠️ Mock GPS Detected</span>' : "✅ Live GPS Active"}
+            ${isMock ? '<span style="color:#dc2626;font-weight:bold;">⚠️ Mock GPS Detected</span>' : "✅ Live GPS"}
           </div>`
         );
         marker.addTo(group);

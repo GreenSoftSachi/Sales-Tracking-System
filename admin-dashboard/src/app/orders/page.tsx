@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { Collection, Dealer, Order, Product, Rep } from "@/lib/types";
+import type { BeatPlan, Collection, Dealer, Order, Product, Rep } from "@/lib/types";
 
 export default function OrdersPage() {
   const [tab, setTab] = useState<"orders" | "collections" | "products">("orders");
@@ -22,6 +22,7 @@ export default function OrdersPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [reps, setReps] = useState<Rep[]>([]);
   const [dealers, setDealers] = useState<Dealer[]>([]);
+  const [beats, setBeats] = useState<BeatPlan[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [repFilter, setRepFilter] = useState("");
@@ -41,7 +42,7 @@ export default function OrdersPage() {
     setIsAdmin(role === "admin");
     if (!isSupabaseConfigured) return;
 
-    const [oRes, cRes, pRes, rRes, dRes] = await Promise.all([
+    const [oRes, cRes, pRes, rRes, dRes, bRes] = await Promise.all([
       supabase
         .from("orders")
         .select("*, reps(id, full_name, employee_code), dealers(id, dealer_code, shop_name)")
@@ -55,6 +56,7 @@ export default function OrdersPage() {
       supabase.from("products").select("*").order("name"),
       supabase.from("reps").select("*").order("full_name"),
       supabase.from("dealers").select("*").order("shop_name"),
+      supabase.from("beat_plans").select("rep_id, dealer_id"),
     ]);
 
     if (oRes.data) setOrders(oRes.data as Order[]);
@@ -62,6 +64,7 @@ export default function OrdersPage() {
     if (pRes.data) setProducts(pRes.data as Product[]);
     if (rRes.data) setReps(rRes.data as Rep[]);
     if (dRes.data) setDealers(dRes.data as Dealer[]);
+    if (bRes.data) setBeats(bRes.data as BeatPlan[]);
   }, []);
 
   useEffect(() => {
@@ -128,14 +131,33 @@ export default function OrdersPage() {
     loadAll();
   };
 
+  const repSpecificDealers = useMemo(() => {
+    if (!repFilter) return dealers;
+    const beatIds = new Set(
+      beats.filter((b) => b.rep_id === repFilter).map((b) => b.dealer_id)
+    );
+    const colIds = new Set(
+      collections.filter((c) => c.rep_id === repFilter).map((c) => c.dealer_id)
+    );
+    return dealers.filter(
+      (d) =>
+        d.created_by_rep_id === repFilter ||
+        beatIds.has(d.id) ||
+        colIds.has(d.id)
+    );
+  }, [dealers, beats, collections, repFilter]);
+
   const totalCash = filteredCollections
     .filter((c) => c.method === "cash")
     .reduce((sum, c) => sum + Number(c.amount), 0);
   const totalCheque = filteredCollections
     .filter((c) => c.method === "cheque")
     .reduce((sum, c) => sum + Number(c.amount), 0);
-  const totalCredit = filteredCollections
-    .filter((c) => c.method === "credit")
+  const totalBank = filteredCollections
+    .filter((c) => c.method === "bank_transfer")
+    .reduce((sum, c) => sum + Number(c.amount), 0);
+  const totalPending = filteredCollections
+    .filter((c) => c.method === "pending" || c.method === "credit")
     .reduce((sum, c) => sum + Number(c.amount), 0);
 
   return (
@@ -193,7 +215,10 @@ export default function OrdersPage() {
           <div className="flex flex-wrap gap-2 text-xs">
             <select
               value={repFilter}
-              onChange={(e) => setRepFilter(e.target.value)}
+              onChange={(e) => {
+                setRepFilter(e.target.value);
+                setDealerFilter("");
+              }}
               className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
             >
               <option value="">All Reps</option>
@@ -209,8 +234,10 @@ export default function OrdersPage() {
               onChange={(e) => setDealerFilter(e.target.value)}
               className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
             >
-              <option value="">All Shops</option>
-              {dealers.map((d) => (
+              <option value="">
+                {repFilter ? "All Rep's Shops" : "All Shops"}
+              </option>
+              {repSpecificDealers.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.shop_name}
                 </option>
@@ -226,7 +253,9 @@ export default function OrdersPage() {
                 <option value="">All Methods</option>
                 <option value="cash">Cash</option>
                 <option value="cheque">Cheque</option>
+                <option value="bank_transfer">Bank Transfer</option>
                 <option value="credit">Credit</option>
+                <option value="pending">Pending Payment</option>
               </select>
             )}
           </div>
@@ -277,17 +306,19 @@ export default function OrdersPage() {
                         <div className="flex gap-1.5">
                           <button
                             onClick={() => setOrderStatus(o.id, "approved")}
-                            className="p-1.5 rounded bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
-                            title="Approve"
+                            className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-100 hover:bg-emerald-600 text-emerald-800 hover:text-white text-xs font-semibold transition"
+                            title="Approve Order"
                           >
                             <Check className="w-3.5 h-3.5" />
+                            <span className="hidden group-hover:inline">Approve</span>
                           </button>
                           <button
                             onClick={() => setOrderStatus(o.id, "rejected")}
-                            className="p-1.5 rounded bg-rose-100 text-rose-800 hover:bg-rose-200"
-                            title="Reject"
+                            className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-100 hover:bg-rose-600 text-rose-800 hover:text-white text-xs font-semibold transition"
+                            title="Reject Order"
                           >
                             <X className="w-3.5 h-3.5" />
+                            <span className="hidden group-hover:inline">Reject</span>
                           </button>
                         </div>
                       </td>
@@ -310,7 +341,7 @@ export default function OrdersPage() {
       {/* Collections Tab */}
       {tab === "collections" && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white p-4 rounded-xl border border-slate-200">
               <p className="text-xs text-slate-500">Cash Collected</p>
               <p className="text-xl font-bold text-emerald-700 mt-1">
@@ -324,9 +355,15 @@ export default function OrdersPage() {
               </p>
             </div>
             <div className="bg-white p-4 rounded-xl border border-slate-200">
-              <p className="text-xs text-slate-500">Credit Recorded</p>
+              <p className="text-xs text-slate-500">Bank Transfer</p>
+              <p className="text-xl font-bold text-indigo-700 mt-1">
+                Rs. {totalBank.toLocaleString()}
+              </p>
+            </div>
+            <div className="bg-white p-4 rounded-xl border border-slate-200">
+              <p className="text-xs text-slate-500">Pending / Credit</p>
               <p className="text-xl font-bold text-amber-700 mt-1">
-                Rs. {totalCredit.toLocaleString()}
+                Rs. {totalPending.toLocaleString()}
               </p>
             </div>
           </div>

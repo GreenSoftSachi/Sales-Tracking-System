@@ -24,7 +24,9 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
   const [cart, setCart] = useState<Record<string, number>>({});
   const [colDealerId, setColDealerId] = useState("");
   const [colAmount, setColAmount] = useState("");
-  const [colMethod, setColMethod] = useState<"cash" | "cheque" | "credit">("cash");
+  const [colMethod, setColMethod] = useState<
+    "cash" | "cheque" | "bank_transfer" | "credit" | "pending"
+  >("cash");
   const [colRef, setColRef] = useState("");
 
   // New Outlet state
@@ -414,13 +416,22 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
             <select
               value={colMethod}
               onChange={(e) =>
-                setColMethod(e.target.value as "cash" | "cheque" | "credit")
+                setColMethod(
+                  e.target.value as
+                    | "cash"
+                    | "cheque"
+                    | "bank_transfer"
+                    | "credit"
+                    | "pending"
+                )
               }
               className="px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
             >
               <option value="cash">Cash</option>
               <option value="cheque">Cheque</option>
+              <option value="bank_transfer">Bank Transfer</option>
               <option value="credit">Credit</option>
+              <option value="pending">Pending Payment</option>
             </select>
           </div>
           <input

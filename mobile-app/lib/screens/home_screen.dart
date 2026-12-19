@@ -321,14 +321,27 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     try {
+      final isEarlyEnd = action == 'end_day' && DateTime.now().hour < 19;
       await Supabase.instance.client.from('attendance').insert({
         'rep_id': widget.repId,
         'action': action,
         'latitude': loc.position!.latitude,
         'longitude': loc.position!.longitude,
+        'notes': isEarlyEnd ? 'Early Off-Duty (Before 7:00 PM)' : null,
       });
 
-      if (action == 'start_day') {
+      final isOnDuty = action == 'start_day';
+      await Supabase.instance.client.from('rep_locations').upsert({
+        'rep_id': widget.repId,
+        'latitude': loc.position!.latitude,
+        'longitude': loc.position!.longitude,
+        'accuracy_m': loc.position!.accuracy,
+        'is_on_duty': isOnDuty,
+        'is_mock_location': loc.position!.isMocked,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+
+      if (isOnDuty) {
         setState(() => _dutyActive = true);
         _startBackgroundLocationWatcher();
       } else {
@@ -522,11 +535,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: const TextStyle(fontSize: 15),
                       overflow: TextOverflow.ellipsis),
                   Text(
-                    'ETF: ${widget.repCode} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
+                    'ETF: ${widget.repCode} • ${(_dutyActive && DateTime.now().hour < 19) ? "ONLINE" : "OFFLINE"} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
                     style: TextStyle(
                       fontSize: 11,
-                      color:
-                          _gpsEnabled ? Colors.greenAccent : Colors.redAccent,
+                      color: (_dutyActive && DateTime.now().hour < 19)
+                          ? Colors.greenAccent
+                          : Colors.redAccent,
                     ),
                   ),
                 ],
@@ -587,8 +601,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 Row(
                   children: [
                     Expanded(
-                      child: _tile('QR Scan', 'Check-In / Out',
-                          Icons.qr_code_scanner, const Color(0xFF059669), 0),
+                      child: _tile('New Dealer Reg', 'Add Shop + GPS',
+                          Icons.store, const Color(0xFF059669), 3),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -606,8 +620,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: _tile('Expense / More', 'Leave & Dealers',
-                          Icons.receipt_long, const Color(0xFF4F46E5), 3),
+                      child: _tile('Home / QR Scan', 'Check-In / Out',
+                          Icons.qr_code_scanner, const Color(0xFF4F46E5), 0),
                     ),
                   ],
                 ),
@@ -810,32 +824,57 @@ class _HomeScreenState extends State<HomeScreen> {
                                           style: TextStyle(
                                               color: Color(0xFF64748B))))
                                 else
-                                  ..._recentScans.map((scan) {
-                                    final dealer = scan['dealers']
-                                        as Map<String, dynamic>?;
-                                    final dt = DateTime.parse(scan['scanned_at'])
-                                        .toLocal();
-                                    return Card(
-                                      elevation: 0,
-                                      margin: const EdgeInsets.only(bottom: 6),
-                                      child: ListTile(
-                                        dense: true,
-                                        title: Text(
+                                  ...() {
+                                    // Pair IN & OUT into 1 chronological row (IN -> OUT)
+                                    final chrono = _recentScans.reversed.toList();
+                                    final paired = <Map<String, dynamic>>[];
+                                    final openIn = <String, Map<String, dynamic>>{};
+                                    for (final s in chrono) {
+                                      final key = '${s['dealer_id']}';
+                                      if (s['check_type'] == 'check_in') {
+                                        final row = {'in': s, 'out': null};
+                                        openIn[key] = row;
+                                        paired.add(row);
+                                      } else if (s['check_type'] == 'check_out') {
+                                        if (openIn.containsKey(key)) {
+                                          openIn[key]!['out'] = s;
+                                          openIn.remove(key);
+                                        } else {
+                                          paired.add({'in': s, 'out': null});
+                                        }
+                                      }
+                                    }
+                                    return paired.reversed.map((pair) {
+                                      final inScan = pair['in'] as Map<String, dynamic>;
+                                      final outScan = pair['out'] as Map<String, dynamic>?;
+                                      final dealer = inScan['dealers'] as Map<String, dynamic>?;
+                                      final inDt = DateTime.parse(inScan['scanned_at']).toLocal();
+                                      final inStr = DateFormat('h:mm a').format(inDt);
+                                      final outStr = outScan != null
+                                          ? DateFormat('h:mm a').format(
+                                              DateTime.parse(outScan['scanned_at']).toLocal())
+                                          : 'In Shop';
+                                      return Card(
+                                        elevation: 0,
+                                        margin: const EdgeInsets.only(bottom: 6),
+                                        child: ListTile(
+                                          dense: true,
+                                          title: Text(
                                             dealer?['shop_name'] ?? 'Shop',
-                                            style: const TextStyle(
-                                                fontWeight: FontWeight.w600)),
-                                        subtitle: Text(
-                                            DateFormat('MMM d, h:mm a')
-                                                .format(dt)),
-                                        trailing: Text(
-                                            scan['check_type'] == 'check_in'
-                                                ? 'IN'
-                                                : 'OUT',
-                                            style: const TextStyle(
-                                                fontWeight: FontWeight.bold)),
-                                      ),
-                                    );
-                                  }),
+                                            style: const TextStyle(fontWeight: FontWeight.w600),
+                                          ),
+                                          subtitle: Text('IN $inStr  →  OUT $outStr'),
+                                          trailing: Icon(
+                                            outScan != null ? Icons.check_circle : Icons.login,
+                                            color: outScan != null
+                                                ? const Color(0xFF059669)
+                                                : const Color(0xFF2563EB),
+                                            size: 18,
+                                          ),
+                                        ),
+                                      );
+                                    });
+                                  }(),
                               ],
                             ),
                           ),
