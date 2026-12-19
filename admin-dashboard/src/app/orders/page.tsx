@@ -105,7 +105,11 @@ export default function OrdersPage() {
   }, [collections, repFilter, dealerFilter, methodFilter]);
 
   const setOrderStatus = async (id: string, status: "approved" | "rejected") => {
-    await supabase.from("orders").update({ status }).eq("id", id);
+    const { error } = await supabase.from("orders").update({ status }).eq("id", id);
+    if (error) {
+      alert("Error updating order: " + error.message);
+      return;
+    }
     loadAll();
   };
 
@@ -339,20 +343,22 @@ export default function OrdersPage() {
                       <td className="px-4 py-3">
                         <div className="flex gap-1.5">
                           <button
+                            type="button"
                             onClick={() => setOrderStatus(o.id, "approved")}
-                            className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-100 hover:bg-emerald-600 text-emerald-800 hover:text-white text-xs font-semibold transition"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-medium transition"
                             title="Approve Order"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            <span className="hidden group-hover:inline">Approve</span>
+                            <span>Approve</span>
                           </button>
                           <button
+                            type="button"
                             onClick={() => setOrderStatus(o.id, "rejected")}
-                            className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-100 hover:bg-rose-600 text-rose-800 hover:text-white text-xs font-semibold transition"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium transition"
                             title="Reject Order"
                           >
                             <X className="w-3.5 h-3.5" />
-                            <span className="hidden group-hover:inline">Reject</span>
+                            <span>Reject</span>
                           </button>
                         </div>
                       </td>

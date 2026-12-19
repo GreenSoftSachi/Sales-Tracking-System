@@ -37,12 +37,20 @@ export default function ExpensesPage() {
   }, [loadAll]);
 
   const setExpenseStatus = async (id: string, status: "approved" | "rejected") => {
-    await supabase.from("expenses").update({ status }).eq("id", id);
+    const { error } = await supabase.from("expenses").update({ status }).eq("id", id);
+    if (error) {
+      alert("Error updating expense: " + error.message);
+      return;
+    }
     loadAll();
   };
 
   const setLeaveStatus = async (id: string, status: "approved" | "rejected") => {
-    await supabase.from("leaves").update({ status }).eq("id", id);
+    const { error } = await supabase.from("leaves").update({ status }).eq("id", id);
+    if (error) {
+      alert("Error updating leave: " + error.message);
+      return;
+    }
     loadAll();
   };
 
@@ -100,20 +108,22 @@ export default function ExpensesPage() {
                       <td className="px-4 py-3">
                         <div className="flex gap-1.5">
                           <button
+                            type="button"
                             onClick={() => setExpenseStatus(ex.id, "approved")}
-                            className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-100 hover:bg-emerald-600 text-emerald-800 hover:text-white text-xs font-semibold transition"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-medium transition"
                             title="Approve Expense"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            <span className="hidden group-hover:inline">Approve</span>
+                            <span>Approve</span>
                           </button>
                           <button
+                            type="button"
                             onClick={() => setExpenseStatus(ex.id, "rejected")}
-                            className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-100 hover:bg-rose-600 text-rose-800 hover:text-white text-xs font-semibold transition"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium transition"
                             title="Reject Expense"
                           >
                             <X className="w-3.5 h-3.5" />
-                            <span className="hidden group-hover:inline">Reject</span>
+                            <span>Reject</span>
                           </button>
                         </div>
                       </td>
@@ -164,20 +174,22 @@ export default function ExpensesPage() {
                     <td className="px-4 py-3">
                       <div className="flex gap-1.5">
                         <button
+                          type="button"
                           onClick={() => setLeaveStatus(lv.id, "approved")}
-                          className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-100 hover:bg-emerald-600 text-emerald-800 hover:text-white text-xs font-semibold transition"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-medium transition"
                           title="Approve Leave"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          <span className="hidden group-hover:inline">Approve</span>
+                          <span>Approve</span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => setLeaveStatus(lv.id, "rejected")}
-                          className="group inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-100 hover:bg-rose-600 text-rose-800 hover:text-white text-xs font-semibold transition"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium transition"
                           title="Reject Leave"
                         >
                           <X className="w-3.5 h-3.5" />
-                          <span className="hidden group-hover:inline">Reject</span>
+                          <span>Reject</span>
                         </button>
                       </div>
                     </td>

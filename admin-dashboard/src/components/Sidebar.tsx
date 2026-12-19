@@ -169,8 +169,8 @@ export function Sidebar() {
               href={item.href}
               className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
                 active
-                  ? "bg-emerald-500 text-slate-950 font-semibold"
-                  : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
               }`}
             >
               <span className="flex items-center gap-3">

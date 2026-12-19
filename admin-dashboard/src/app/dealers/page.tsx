@@ -450,18 +450,22 @@ export default function DealersPage() {
                         {isAdmin && status === "pending" && (
                           <>
                             <button
+                              type="button"
                               onClick={() => handleApproval(d, "approved")}
-                              className="p-1.5 rounded bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-medium transition"
                               title="Approve Shop"
                             >
                               <Check className="w-3.5 h-3.5" />
+                              <span>Approve</span>
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleApproval(d, "rejected")}
-                              className="p-1.5 rounded bg-rose-100 text-rose-800 hover:bg-rose-200"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium transition"
                               title="Reject Shop"
                             >
                               <X className="w-3.5 h-3.5" />
+                              <span>Reject</span>
                             </button>
                           </>
                         )}
