@@ -22,31 +22,31 @@ class QrScannerScreen extends StatefulWidget {
 }
 
 class _QrScannerScreenState extends State<QrScannerScreen> {
-  final MobileScannerController _scannerController = MobileScannerController(
-    autoStart: false,
-    facing: CameraFacing.back,
-    detectionSpeed: DetectionSpeed.normal,
-  );
+  MobileScannerController? _scannerController;
   bool _processing = false;
-  bool _cameraReady = false;
+  bool _permissionGranted = false;
+  bool _checkingPermission = true;
   String? _cameraError;
 
   @override
   void initState() {
     super.initState();
-    _initCamera();
+    _requestCameraPermission();
   }
 
-  Future<void> _initCamera() async {
+  Future<void> _requestCameraPermission() async {
     setState(() {
+      _checkingPermission = true;
       _cameraError = null;
-      _cameraReady = false;
     });
 
     final status = await Permission.camera.request();
+    if (!mounted) return;
+
     if (!status.isGranted) {
-      if (!mounted) return;
       setState(() {
+        _checkingPermission = false;
+        _permissionGranted = false;
         _cameraError = status.isPermanentlyDenied
             ? 'Camera permission is permanently denied. Please enable Camera in App Settings.'
             : 'Camera permission is required to scan shop QR codes.';
@@ -54,21 +54,22 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       return;
     }
 
-    try {
-      await _scannerController.start();
-      if (mounted) {
-        setState(() => _cameraReady = true);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _cameraError = 'Could not start camera: $e');
-      }
-    }
+    // Create controller ONLY after permission is granted; let MobileScanner auto-start once mounted
+    _scannerController?.dispose();
+    _scannerController = MobileScannerController(
+      detectionSpeed: DetectionSpeed.normal,
+      facing: CameraFacing.back,
+    );
+
+    setState(() {
+      _checkingPermission = false;
+      _permissionGranted = true;
+    });
   }
 
   @override
   void dispose() {
-    _scannerController.dispose();
+    _scannerController?.dispose();
     super.dispose();
   }
 
@@ -78,7 +79,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     if (code == null || code.trim().isEmpty) return;
 
     setState(() => _processing = true);
-    await _scannerController.stop();
+    try {
+      await _scannerController?.stop();
+    } catch (_) {}
 
     // 1. Automatically ensure GPS is ON and get high-accuracy location
     final locResult = await LocationService.getVerifiedPosition();
@@ -90,7 +93,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         isError: true,
       );
       setState(() => _processing = false);
-      await _scannerController.start();
+      try {
+        await _scannerController?.start();
+      } catch (_) {}
       return;
     }
 
@@ -106,7 +111,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         isError: true,
       );
       setState(() => _processing = false);
-      await _scannerController.start();
+      try {
+        await _scannerController?.start();
+      } catch (_) {}
       return;
     }
 
@@ -154,7 +161,6 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         });
       }
     } catch (e) {
-      // If offline / network error, save to offline queue
       if (e.toString().contains('SocketException') ||
           e.toString().contains('Failed host lookup')) {
         await OfflineQueueService.enqueueScan({
@@ -188,7 +194,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           isError: true,
         );
         setState(() => _processing = false);
-        await _scannerController.start();
+        try {
+          await _scannerController?.start();
+        } catch (_) {}
       }
     }
   }
@@ -231,134 +239,129 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
         actions: [
-          if (_cameraReady)
+          if (_permissionGranted && _scannerController != null)
             IconButton(
               icon: const Icon(Icons.flash_on),
               tooltip: 'Toggle Flash',
-              onPressed: () => _scannerController.toggleTorch(),
+              onPressed: () => _scannerController?.toggleTorch(),
             ),
         ],
       ),
-      body: _cameraError != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.videocam_off, size: 56, color: Colors.red),
-                    const SizedBox(height: 16),
-                    Text(
-                      _cameraError!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 15),
-                    ),
-                    const SizedBox(height: 20),
-                    FilledButton.icon(
-                      onPressed: () async {
-                        await openAppSettings();
-                      },
-                      icon: const Icon(Icons.settings),
-                      label: const Text('Open App Settings'),
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton(
-                      onPressed: _initCamera,
-                      child: const Text('Retry Camera'),
-                    ),
-                  ],
-                ),
+      body: _checkingPermission
+          ? const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text('Requesting Camera Permission...'),
+                ],
               ),
             )
-          : Stack(
-              children: [
-                MobileScanner(
-                  controller: _scannerController,
-                  onDetect: _onDetect,
-                  errorBuilder: (context, error, child) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.error_outline,
-                                size: 48, color: Colors.red),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Camera Error: ${error.errorCode.name}',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 16),
+          : _cameraError != null || !_permissionGranted || _scannerController == null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.videocam_off,
+                            size: 56, color: Colors.red),
+                        const SizedBox(height: 16),
+                        Text(
+                          _cameraError ?? 'Camera not available.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 15),
+                        ),
+                        const SizedBox(height: 20),
+                        FilledButton.icon(
+                          onPressed: () async => openAppSettings(),
+                          icon: const Icon(Icons.settings),
+                          label: const Text('Open App Settings'),
+                        ),
+                        const SizedBox(height: 10),
+                        OutlinedButton(
+                          onPressed: _requestCameraPermission,
+                          child: const Text('Retry Camera'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : Stack(
+                  children: [
+                    MobileScanner(
+                      controller: _scannerController!,
+                      onDetect: _onDetect,
+                      errorBuilder: (context, error, child) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.error_outline,
+                                    size: 48, color: Colors.red),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Camera Error: ${error.errorCode.name}',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  error.errorDetails?.message ??
+                                      'Please allow Camera permission in Settings.',
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 16),
+                                FilledButton(
+                                  onPressed: _requestCameraPermission,
+                                  child: const Text('Retry Camera'),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 8),
-                            Text(
-                              error.errorDetails?.message ??
-                                  'Please allow Camera permission in Settings.',
-                              textAlign: TextAlign.center,
+                          ),
+                        );
+                      },
+                    ),
+                    // Scan frame overlay
+                    Center(
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 240,
+                          height: 240,
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: const Color(0xFF10B981),
+                              width: 3,
                             ),
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: () async {
-                                await openAppSettings();
-                              },
-                              child: const Text('Open Settings'),
-                            ),
-                          ],
+                            borderRadius: BorderRadius.circular(18),
+                          ),
                         ),
                       ),
-                    );
-                  },
-                ),
-                // Scan frame overlay
-                Center(
-                  child: Container(
-                    width: 240,
-                    height: 240,
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: const Color(0xFF10B981),
-                        width: 3,
-                      ),
-                      borderRadius: BorderRadius.circular(18),
                     ),
-                  ),
-                ),
-                if (!_cameraReady && !_processing)
-                  Container(
-                    color: Colors.black87,
-                    child: const Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          CircularProgressIndicator(color: Colors.white),
-                          SizedBox(height: 12),
-                          Text(
-                            'Starting Camera...',
-                            style: TextStyle(color: Colors.white),
+                    if (_processing)
+                      Container(
+                        color: Colors.black54,
+                        child: const Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircularProgressIndicator(color: Colors.white),
+                              SizedBox(height: 16),
+                              Text(
+                                'Getting GPS & Verifying Shop...',
+                                style: TextStyle(
+                                    color: Colors.white, fontSize: 15),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                if (_processing)
-                  Container(
-                    color: Colors.black54,
-                    child: const Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          CircularProgressIndicator(color: Colors.white),
-                          SizedBox(height: 16),
-                          Text(
-                            'Getting GPS & Verifying Shop...',
-                            style: TextStyle(color: Colors.white, fontSize: 15),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+                  ],
+                ),
     );
   }
 }

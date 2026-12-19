@@ -34,12 +34,16 @@ jobs:
           if [ -f android/settings.gradle.kts ]; then
             sed -i 's/id("org.jetbrains.kotlin.android") version "[^"]*"/id("org.jetbrains.kotlin.android") version "2.1.0"/g' android/settings.gradle.kts
           fi
-          # Disable lintVitalRelease crash in CI release APK builds
+          # Disable lintVitalRelease & R8 stripping (fixes mobile_scanner null getClass() in release APK)
           if [ -f android/app/build.gradle ]; then
             sed -i '/android {/a \    lintOptions { checkReleaseBuilds false; abortOnError false }' android/app/build.gradle
+            sed -i '/buildTypes {/,/}/ { /release {/a \            minifyEnabled false\n            shrinkResources false
+            }' android/app/build.gradle
           fi
           if [ -f android/app/build.gradle.kts ]; then
             sed -i '/android {/a \    lint { checkReleaseBuilds = false; abortOnError = false }' android/app/build.gradle.kts
+            sed -i 's/isMinifyEnabled = true/isMinifyEnabled = false/g' android/app/build.gradle.kts
+            sed -i '/release {/a \            isMinifyEnabled = false\n            isShrinkResources = false' android/app/build.gradle.kts
           fi
           flutter pub get
           flutter build apk --release
