@@ -1,27 +1,37 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
   Download,
   ExternalLink,
-  MapPin,
   RefreshCw,
+  Search,
   Store,
   Users,
 } from "lucide-react";
-import { LiveMap } from "@/components/LiveMap";
+import { getInitials, getRepColor, LiveMap } from "@/components/LiveMap";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { Dealer, RepLocation, ScanRecord } from "@/lib/types";
+import type { Dealer, Rep, RepLocation, ScanRecord } from "@/lib/types";
+
+type TimeRange = "today" | "week" | "month" | "all";
+type StatusFilter = "any" | "arrived" | "completed" | "alerts";
 
 export default function LiveMonitorPage() {
   const [scans, setScans] = useState<ScanRecord[]>([]);
   const [dealers, setDealers] = useState<Dealer[]>([]);
+  const [reps, setReps] = useState<Rep[]>([]);
   const [repLocations, setRepLocations] = useState<RepLocation[]>([]);
   const [loading, setLoading] = useState(true);
   const [livePulse, setLivePulse] = useState(false);
+
+  const [timeRange, setTimeRange] = useState<TimeRange>("today");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("any");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedRepIds, setSelectedRepIds] = useState<string[]>([]);
+  const [initializedSelection, setInitializedSelection] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!isSupabaseConfigured) {
@@ -29,15 +39,16 @@ export default function LiveMonitorPage() {
       return;
     }
 
-    const [scansRes, dealersRes, locsRes] = await Promise.all([
+    const [scansRes, dealersRes, repsRes, locsRes] = await Promise.all([
       supabase
         .from("scans")
         .select(
           "*, reps(id, full_name, employee_code, phone), dealers(id, dealer_code, shop_name, owner_name, address)"
         )
         .order("scanned_at", { ascending: false })
-        .limit(50),
+        .limit(300),
       supabase.from("dealers").select("*").eq("is_active", true),
+      supabase.from("reps").select("*").order("full_name"),
       supabase
         .from("rep_locations")
         .select("*, reps(id, full_name, employee_code, phone)"),
@@ -45,13 +56,20 @@ export default function LiveMonitorPage() {
 
     if (scansRes.data) setScans(scansRes.data as ScanRecord[]);
     if (dealersRes.data) setDealers(dealersRes.data as Dealer[]);
+    if (repsRes.data) {
+      const list = repsRes.data as Rep[];
+      setReps(list);
+      if (!initializedSelection && list.length > 0) {
+        setSelectedRepIds(list.map((r) => r.id));
+        setInitializedSelection(true);
+      }
+    }
     if (locsRes.data) setRepLocations(locsRes.data as RepLocation[]);
     setLoading(false);
-  }, []);
+  }, [initializedSelection]);
 
   useEffect(() => {
     fetchData();
-
     if (!isSupabaseConfigured) return;
 
     const channel = supabase
@@ -68,9 +86,7 @@ export default function LiveMonitorPage() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "rep_locations" },
-        () => {
-          fetchData();
-        }
+        () => fetchData()
       )
       .subscribe();
 
@@ -79,10 +95,79 @@ export default function LiveMonitorPage() {
     };
   }, [fetchData]);
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const todayScans = scans.filter((s) => s.scanned_at.startsWith(todayStr));
-  const activeRepsToday = new Set(todayScans.map((s) => s.rep_id)).size;
-  const alertCount = todayScans.filter(
+  const repColorMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    reps.forEach((r, idx) => {
+      map[r.id] = getRepColor(idx);
+    });
+    return map;
+  }, [reps]);
+
+  const timeFilteredScans = useMemo(() => {
+    const now = new Date();
+    const startOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    ).getTime();
+
+    return scans.filter((s) => {
+      const t = new Date(s.scanned_at).getTime();
+      if (timeRange === "today") return t >= startOfToday;
+      if (timeRange === "week") return t >= startOfToday - 6 * 86400000;
+      if (timeRange === "month") return t >= startOfToday - 29 * 86400000;
+      return true;
+    });
+  }, [scans, timeRange]);
+
+  const filteredScans = useMemo(() => {
+    return timeFilteredScans.filter((s) => {
+      if (!selectedRepIds.includes(s.rep_id)) return false;
+      if (statusFilter === "arrived") return s.check_type === "check_in";
+      if (statusFilter === "completed") return s.check_type === "check_out";
+      if (statusFilter === "alerts")
+        return !s.is_within_geofence || s.is_mock_location;
+      return true;
+    });
+  }, [timeFilteredScans, selectedRepIds, statusFilter]);
+
+  const filteredReps = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return reps;
+    return reps.filter(
+      (r) =>
+        r.full_name.toLowerCase().includes(q) ||
+        r.employee_code.toLowerCase().includes(q)
+    );
+  }, [reps, searchQuery]);
+
+  const toggleRep = (id: string) => {
+    setSelectedRepIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const selectAllReps = () => setSelectedRepIds(reps.map((r) => r.id));
+  const clearAllReps = () => setSelectedRepIds([]);
+
+  const scansCountByRep = useMemo(() => {
+    const counts: Record<string, number> = {};
+    timeFilteredScans.forEach((s) => {
+      counts[s.rep_id] = (counts[s.rep_id] ?? 0) + 1;
+    });
+    return counts;
+  }, [timeFilteredScans]);
+
+  const lastScanByRep = useMemo(() => {
+    const last: Record<string, ScanRecord> = {};
+    timeFilteredScans.forEach((s) => {
+      if (!last[s.rep_id]) last[s.rep_id] = s;
+    });
+    return last;
+  }, [timeFilteredScans]);
+
+  const activeRepsCount = new Set(timeFilteredScans.map((s) => s.rep_id)).size;
+  const alertCount = timeFilteredScans.filter(
     (s) => !s.is_within_geofence || s.is_mock_location
   ).length;
 
@@ -90,7 +175,7 @@ export default function LiveMonitorPage() {
     const headers = [
       "Date & Time",
       "Rep Name",
-      "Rep Code",
+      "ETF No",
       "Shop Name",
       "Dealer Code",
       "Check Type",
@@ -100,7 +185,7 @@ export default function LiveMonitorPage() {
       "Latitude",
       "Longitude",
     ];
-    const rows = scans.map((s) => [
+    const rows = filteredScans.map((s) => [
       new Date(s.scanned_at).toLocaleString(),
       s.reps?.full_name ?? "",
       s.reps?.employee_code ?? "",
@@ -120,123 +205,251 @@ export default function LiveMonitorPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `sales-scans-${todayStr}.csv`;
+    a.download = `sales-routes-${timeRange}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-2xl font-bold text-slate-900">Live Monitor</h2>
+    <div className="space-y-4">
+      {/* Top Bar: Title + Time Tabs + Status Filter + Actions */}
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold text-slate-900">Live Routes</h2>
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                 livePulse
                   ? "bg-emerald-500 text-white"
                   : "bg-emerald-100 text-emerald-800"
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
               LIVE
             </span>
           </div>
-          <p className="text-sm text-slate-500">
-            Real-time QR shop check-ins, dealer names, timestamps & GPS locations
-          </p>
+
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs font-medium">
+            {(
+              [
+                ["today", "Today"],
+                ["week", "This Week"],
+                ["month", "This Month"],
+                ["all", "All"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                onClick={() => setTimeRange(val)}
+                className={`px-3 py-1.5 rounded-md transition ${
+                  timeRange === val
+                    ? "bg-white text-blue-700 shadow-sm font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+            className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 bg-white"
+          >
+            <option value="any">Status: Any</option>
+            <option value="arrived">Arrived (Check-In)</option>
+            <option value="completed">Completed (Check-Out)</option>
+            <option value="alerts">Alerts (Out of Range / Mock)</option>
+          </select>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             onClick={fetchData}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium hover:bg-slate-50"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className="w-3.5 h-3.5" />
             Refresh
           </button>
           <button
             onClick={exportCsv}
-            disabled={scans.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 disabled:opacity-50"
+            disabled={filteredScans.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-3.5 h-3.5" />
             Export CSV
           </button>
         </div>
       </div>
 
-      {!isSupabaseConfigured && (
-        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-          <strong>Setup Required:</strong> Copy{" "}
-          <code>.env.local.example</code> to <code>.env.local</code> and add
-          your Supabase URL & Anon Key, then run <code>supabase/schema.sql</code>{" "}
-          in Supabase SQL Editor.
-        </div>
-      )}
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-xl border border-slate-200">
-          <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span>Scans Today</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+      {/* Compact KPI Row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+          <div>
+            <p className="text-xs text-slate-500">Scans ({timeRange})</p>
+            <p className="text-xl font-bold mt-0.5">{timeFilteredScans.length}</p>
           </div>
-          <p className="text-2xl font-bold mt-2">{todayScans.length}</p>
+          <CheckCircle2 className="w-5 h-5 text-emerald-500" />
         </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200">
-          <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span>Active Reps Today</span>
-            <Users className="w-4 h-4 text-blue-500" />
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+          <div>
+            <p className="text-xs text-slate-500">Active Reps</p>
+            <p className="text-xl font-bold mt-0.5">{activeRepsCount}</p>
           </div>
-          <p className="text-2xl font-bold mt-2">{activeRepsToday}</p>
+          <Users className="w-5 h-5 text-blue-500" />
         </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200">
-          <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span>Registered Dealers</span>
-            <Store className="w-4 h-4 text-indigo-500" />
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+          <div>
+            <p className="text-xs text-slate-500">Registered Dealers</p>
+            <p className="text-xl font-bold mt-0.5">{dealers.length}</p>
           </div>
-          <p className="text-2xl font-bold mt-2">{dealers.length}</p>
+          <Store className="w-5 h-5 text-indigo-500" />
         </div>
-
-        <div className="bg-white p-4 rounded-xl border border-slate-200">
-          <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span>Alerts (Out of Range / Mock)</span>
-            <AlertTriangle className="w-4 h-4 text-rose-500" />
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+          <div>
+            <p className="text-xs text-slate-500">GPS / Range Alerts</p>
+            <p className="text-xl font-bold mt-0.5 text-rose-600">{alertCount}</p>
           </div>
-          <p className="text-2xl font-bold mt-2 text-rose-600">{alertCount}</p>
+          <AlertTriangle className="w-5 h-5 text-rose-500" />
         </div>
       </div>
 
-      {/* Live Map */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-slate-900 flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-emerald-600" />
-            Live Field Map
-          </h3>
-          <span className="text-xs text-slate-500">
-            Showing {repLocations.length} live reps & {dealers.length} shops
-          </span>
+      {/* Main Split View: Left Rep Panel + Right Live Route Map */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Left Rep List Panel (like reference screenshot) */}
+        <div className="lg:col-span-3 bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col max-h-[550px]">
+          <div className="p-3 border-b border-slate-200 space-y-2 bg-slate-50">
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-medium">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-100 text-purple-800">
+                <span className="w-2 h-2 rounded-full bg-purple-600" /> Arrived
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                <span className="w-2 h-2 rounded-full bg-emerald-600" /> Completed
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 text-rose-800">
+                <span className="w-2 h-2 rounded-full bg-rose-600" /> Alert
+              </span>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Quick Search Rep / ETF..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <span>
+                {selectedRepIds.length} / {reps.length} selected
+              </span>
+              <div className="flex gap-2">
+                <button
+                  onClick={selectAllReps}
+                  className="text-blue-600 hover:underline font-medium"
+                >
+                  All
+                </button>
+                <button
+                  onClick={clearAllReps}
+                  className="text-slate-500 hover:underline"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-y-auto divide-y divide-slate-100 flex-1">
+            {filteredReps.map((rep) => {
+              const checked = selectedRepIds.includes(rep.id);
+              const color = repColorMap[rep.id] ?? "#2563eb";
+              const count = scansCountByRep[rep.id] ?? 0;
+              const lastScan = lastScanByRep[rep.id];
+              const isArrived = lastScan?.check_type === "check_in";
+
+              return (
+                <label
+                  key={rep.id}
+                  className={`flex items-center gap-2.5 p-3 cursor-pointer transition ${
+                    checked ? "bg-sky-50/80 hover:bg-sky-100/70" : "hover:bg-slate-50"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleRep(rep.id)}
+                    className="rounded border-slate-300"
+                  />
+                  <div
+                    className="w-9 h-9 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm"
+                    style={{ backgroundColor: color }}
+                  >
+                    {getInitials(rep.full_name)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        {rep.full_name}
+                      </p>
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
+                        {count}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      ETF: {rep.employee_code} •{" "}
+                      {lastScan ? (
+                        <span
+                          className={
+                            isArrived
+                              ? "text-purple-700 font-medium"
+                              : "text-emerald-700 font-medium"
+                          }
+                        >
+                          {isArrived ? "At Shop" : "Out"}
+                        </span>
+                      ) : (
+                        "Idle"
+                      )}
+                    </p>
+                  </div>
+                </label>
+              );
+            })}
+            {filteredReps.length === 0 && (
+              <div className="p-6 text-center text-xs text-slate-500">
+                No sales reps found.
+              </div>
+            )}
+          </div>
         </div>
-        <LiveMap
-          dealers={dealers}
-          repLocations={repLocations}
-          recentScans={scans}
-        />
+
+        {/* Center Live Route Map */}
+        <div className="lg:col-span-9 bg-white p-3 rounded-xl border border-slate-200">
+          <LiveMap
+            dealers={dealers}
+            reps={reps}
+            repColorMap={repColorMap}
+            selectedRepIds={selectedRepIds}
+            repLocations={repLocations}
+            scans={filteredScans}
+          />
+        </div>
       </div>
 
-      {/* Live Activity Feed */}
+      {/* Live Scan Feed Table */}
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-semibold text-slate-900 flex items-center gap-2">
+          <h3 className="font-semibold text-slate-900 flex items-center gap-2 text-sm">
             <Clock className="w-4 h-4 text-blue-600" />
             Live QR Scan Feed
           </h3>
           <span className="text-xs text-slate-500">
-            Latest {scans.length} scans
+            Showing {filteredScans.length} scan(s)
           </span>
         </div>
 
@@ -244,10 +457,9 @@ export default function LiveMonitorPage() {
           <div className="p-8 text-center text-sm text-slate-500">
             Loading live feed...
           </div>
-        ) : scans.length === 0 ? (
+        ) : filteredScans.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
-            No QR scans recorded yet. Once a rep scans a shop QR code, it will
-            appear here in real time.
+            No scans match your current filters.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -263,7 +475,7 @@ export default function LiveMonitorPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {scans.map((scan) => (
+                {filteredScans.map((scan) => (
                   <tr key={scan.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="font-medium text-slate-900">
@@ -274,11 +486,18 @@ export default function LiveMonitorPage() {
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-slate-900">
+                      <div className="font-medium text-slate-900 flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor:
+                              repColorMap[scan.rep_id] ?? "#2563eb",
+                          }}
+                        />
                         {scan.reps?.full_name ?? "Unknown Rep"}
                       </div>
-                      <div className="text-xs text-slate-500">
-                        {scan.reps?.employee_code}
+                      <div className="text-xs text-slate-500 pl-4">
+                        ETF: {scan.reps?.employee_code}
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -286,8 +505,7 @@ export default function LiveMonitorPage() {
                         {scan.dealers?.shop_name ?? "Unknown Shop"}
                       </div>
                       <div className="text-xs text-slate-500">
-                        {scan.dealers?.dealer_code} •{" "}
-                        {scan.dealers?.owner_name ?? ""}
+                        {scan.dealers?.dealer_code}
                       </div>
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
@@ -301,8 +519,16 @@ export default function LiveMonitorPage() {
                           Mock GPS Alert
                         </span>
                       ) : scan.is_within_geofence ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
-                          Verified ({scan.check_type.replace("_", " ")})
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
+                            scan.check_type === "check_in"
+                              ? "bg-purple-100 text-purple-800"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {scan.check_type === "check_in"
+                            ? "Arrived (In)"
+                            : "Completed (Out)"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
