@@ -524,12 +524,15 @@ export default function LiveMonitorPage() {
                       src={rep.avatar_url}
                       alt={rep.full_name}
                       className="w-9 h-9 rounded-full object-cover shrink-0 border-2 shadow-sm"
-                      style={{ borderColor: color }}
+                      style={{ borderColor: isOnline ? "#10b981" : "#dc2626" }}
                     />
                   ) : (
                     <div
-                      className="w-9 h-9 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm"
-                      style={{ backgroundColor: color }}
+                      className="w-9 h-9 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0 border-2 shadow-sm"
+                      style={{
+                        backgroundColor: color,
+                        borderColor: isOnline ? "#10b981" : "#dc2626",
+                      }}
                     >
                       {getInitials(rep.full_name)}
                     </div>
