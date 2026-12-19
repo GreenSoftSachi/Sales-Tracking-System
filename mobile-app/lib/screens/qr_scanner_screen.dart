@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/location_service.dart';
 import '../services/offline_queue_service.dart';
@@ -21,8 +22,49 @@ class QrScannerScreen extends StatefulWidget {
 }
 
 class _QrScannerScreenState extends State<QrScannerScreen> {
-  final MobileScannerController _scannerController = MobileScannerController();
+  final MobileScannerController _scannerController = MobileScannerController(
+    autoStart: false,
+    facing: CameraFacing.back,
+    detectionSpeed: DetectionSpeed.normal,
+  );
   bool _processing = false;
+  bool _cameraReady = false;
+  String? _cameraError;
+
+  @override
+  void initState() {
+    super.initState();
+    _initCamera();
+  }
+
+  Future<void> _initCamera() async {
+    setState(() {
+      _cameraError = null;
+      _cameraReady = false;
+    });
+
+    final status = await Permission.camera.request();
+    if (!status.isGranted) {
+      if (!mounted) return;
+      setState(() {
+        _cameraError = status.isPermanentlyDenied
+            ? 'Camera permission is permanently denied. Please enable Camera in App Settings.'
+            : 'Camera permission is required to scan shop QR codes.';
+      });
+      return;
+    }
+
+    try {
+      await _scannerController.start();
+      if (mounted) {
+        setState(() => _cameraReady = true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _cameraError = 'Could not start camera: $e');
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -188,32 +230,135 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         title: const Text('Scan Shop QR Code'),
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
+        actions: [
+          if (_cameraReady)
+            IconButton(
+              icon: const Icon(Icons.flash_on),
+              tooltip: 'Toggle Flash',
+              onPressed: () => _scannerController.toggleTorch(),
+            ),
+        ],
       ),
-      body: Stack(
-        children: [
-          MobileScanner(
-            controller: _scannerController,
-            onDetect: _onDetect,
-          ),
-          if (_processing)
-            Container(
-              color: Colors.black54,
-              child: const Center(
+      body: _cameraError != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    CircularProgressIndicator(color: Colors.white),
-                    SizedBox(height: 16),
+                    const Icon(Icons.videocam_off, size: 56, color: Colors.red),
+                    const SizedBox(height: 16),
                     Text(
-                      'Getting GPS & Verifying Shop...',
-                      style: TextStyle(color: Colors.white, fontSize: 15),
+                      _cameraError!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 15),
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        await openAppSettings();
+                      },
+                      icon: const Icon(Icons.settings),
+                      label: const Text('Open App Settings'),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton(
+                      onPressed: _initCamera,
+                      child: const Text('Retry Camera'),
                     ),
                   ],
                 ),
               ),
+            )
+          : Stack(
+              children: [
+                MobileScanner(
+                  controller: _scannerController,
+                  onDetect: _onDetect,
+                  errorBuilder: (context, error, child) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.error_outline,
+                                size: 48, color: Colors.red),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Camera Error: ${error.errorCode.name}',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 16),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              error.errorDetails?.message ??
+                                  'Please allow Camera permission in Settings.',
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton(
+                              onPressed: () async {
+                                await openAppSettings();
+                              },
+                              child: const Text('Open Settings'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                // Scan frame overlay
+                Center(
+                  child: Container(
+                    width: 240,
+                    height: 240,
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: const Color(0xFF10B981),
+                        width: 3,
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                ),
+                if (!_cameraReady && !_processing)
+                  Container(
+                    color: Colors.black87,
+                    child: const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(color: Colors.white),
+                          SizedBox(height: 12),
+                          Text(
+                            'Starting Camera...',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (_processing)
+                  Container(
+                    color: Colors.black54,
+                    child: const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(color: Colors.white),
+                          SizedBox(height: 16),
+                          Text(
+                            'Getting GPS & Verifying Shop...',
+                            style: TextStyle(color: Colors.white, fontSize: 15),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
     );
   }
 }
