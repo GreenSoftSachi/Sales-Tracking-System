@@ -92,9 +92,24 @@ export function LiveMap({
       const bounds: [number, number][] = [];
       const selectedSet = new Set(selectedRepIds);
 
-      // 1. Dealer pins with PERMANENT shop name labels
+      // 1. Dealer pins with PERMANENT shop name + dealer code + assigned rep labels
+      const isFilteringReps = selectedRepIds.length < reps.length;
       dealers.forEach((dealer) => {
         if (dealer.latitude == null || dealer.longitude == null) return;
+
+        const beatForDealer = beats.find((b) => b.dealer_id === dealer.id);
+        const repIdForDealer =
+          beatForDealer?.rep_id ?? dealer.created_by_rep_id ?? null;
+
+        if (isFilteringReps) {
+          const scannedBySelected = scans.some(
+            (s) => s.dealer_id === dealer.id && selectedSet.has(s.rep_id)
+          );
+          const ownedBySelected =
+            repIdForDealer !== null && selectedSet.has(repIdForDealer);
+          if (!ownedBySelected && !scannedBySelected) return;
+        }
+
         bounds.push([dealer.latitude, dealer.longitude]);
 
         const shopIcon = L.divIcon({
@@ -119,9 +134,6 @@ export function LiveMap({
           icon: shopIcon,
         });
 
-        const beatForDealer = beats.find((b) => b.dealer_id === dealer.id);
-        const repIdForDealer =
-          beatForDealer?.rep_id ?? dealer.created_by_rep_id ?? null;
         const assignedRep = repIdForDealer
           ? reps.find((r) => r.id === repIdForDealer)
           : null;

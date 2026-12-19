@@ -32,6 +32,7 @@ export default function LiveMonitorPage() {
   const [timeRange, setTimeRange] = useState<TimeRange>("today");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("any");
   const [searchQuery, setSearchQuery] = useState("");
+  const [dropdownRepId, setDropdownRepId] = useState("");
   const [selectedRepIds, setSelectedRepIds] = useState<string[]>([]);
   const [initializedSelection, setInitializedSelection] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -188,6 +189,7 @@ export default function LiveMonitorPage() {
   const filteredReps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return reps.filter((r) => {
+      if (dropdownRepId && r.id !== dropdownRepId) return false;
       if (q && !r.full_name.toLowerCase().includes(q) && !r.employee_code.toLowerCase().includes(q)) {
         return false;
       }
@@ -195,7 +197,7 @@ export default function LiveMonitorPage() {
       if (statusFilter === "offline") return !isRepOnline(r.id);
       return true;
     });
-  }, [reps, searchQuery, statusFilter, isRepOnline]);
+  }, [reps, dropdownRepId, searchQuery, statusFilter, isRepOnline]);
 
   const toggleRep = (id: string) => {
     setSelectedRepIds((prev) =>
@@ -512,9 +514,10 @@ export default function LiveMonitorPage() {
             </div>
 
             <select
-              value={selectedRepIds.length === 1 ? selectedRepIds[0] : ""}
+              value={dropdownRepId}
               onChange={(e) => {
                 const val = e.target.value;
+                setDropdownRepId(val);
                 if (!val) {
                   selectAllReps();
                 } else {
