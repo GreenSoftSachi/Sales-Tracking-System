@@ -1,17 +1,34 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Check, Package, Plus, Printer, ShoppingCart, Wallet, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Check,
+  Package,
+  Pencil,
+  Plus,
+  Printer,
+  ShoppingCart,
+  Trash2,
+  Wallet,
+  X,
+} from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { Collection, Order, Product } from "@/lib/types";
+import type { Collection, Dealer, Order, Product, Rep } from "@/lib/types";
 
 export default function OrdersPage() {
   const [tab, setTab] = useState<"orders" | "collections" | "products">("orders");
   const [orders, setOrders] = useState<Order[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [reps, setReps] = useState<Rep[]>([]);
+  const [dealers, setDealers] = useState<Dealer[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
 
+  const [repFilter, setRepFilter] = useState("");
+  const [dealerFilter, setDealerFilter] = useState("");
+  const [methodFilter, setMethodFilter] = useState("");
+
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [pForm, setPForm] = useState({
     sku: "",
     name: "",
@@ -24,57 +41,100 @@ export default function OrdersPage() {
     setIsAdmin(role === "admin");
     if (!isSupabaseConfigured) return;
 
-    const [oRes, cRes, pRes] = await Promise.all([
+    const [oRes, cRes, pRes, rRes, dRes] = await Promise.all([
       supabase
         .from("orders")
         .select("*, reps(id, full_name, employee_code), dealers(id, dealer_code, shop_name)")
         .order("created_at", { ascending: false })
-        .limit(100),
+        .limit(200),
       supabase
         .from("collections")
         .select("*, reps(id, full_name, employee_code), dealers(id, dealer_code, shop_name)")
         .order("collected_at", { ascending: false })
-        .limit(100),
+        .limit(200),
       supabase.from("products").select("*").order("name"),
+      supabase.from("reps").select("*").order("full_name"),
+      supabase.from("dealers").select("*").order("shop_name"),
     ]);
 
     if (oRes.data) setOrders(oRes.data as Order[]);
     if (cRes.data) setCollections(cRes.data as Collection[]);
     if (pRes.data) setProducts(pRes.data as Product[]);
+    if (rRes.data) setReps(rRes.data as Rep[]);
+    if (dRes.data) setDealers(dRes.data as Dealer[]);
   }, []);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
+  const filteredOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (repFilter && o.rep_id !== repFilter) return false;
+      if (dealerFilter && o.dealer_id !== dealerFilter) return false;
+      return true;
+    });
+  }, [orders, repFilter, dealerFilter]);
+
+  const filteredCollections = useMemo(() => {
+    return collections.filter((c) => {
+      if (repFilter && c.rep_id !== repFilter) return false;
+      if (dealerFilter && c.dealer_id !== dealerFilter) return false;
+      if (methodFilter && c.method !== methodFilter) return false;
+      return true;
+    });
+  }, [collections, repFilter, dealerFilter, methodFilter]);
+
   const setOrderStatus = async (id: string, status: "approved" | "rejected") => {
     await supabase.from("orders").update({ status }).eq("id", id);
     loadAll();
   };
 
-  const handleAddProduct = async (e: React.FormEvent) => {
+  const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    const { error } = await supabase.from("products").insert({
+    const payload = {
       sku: pForm.sku.trim().toUpperCase(),
       name: pForm.name.trim(),
       unit_price: parseFloat(pForm.unit_price) || 0,
       stock_qty: parseInt(pForm.stock_qty, 10) || 0,
-    });
+    };
+
+    const { error } = editingProductId
+      ? await supabase.from("products").update(payload).eq("id", editingProductId)
+      : await supabase.from("products").insert(payload);
+
     if (error) {
-      alert("Error adding product: " + error.message);
+      alert("Error saving product: " + error.message);
       return;
     }
+    setEditingProductId(null);
     setPForm({ sku: "", name: "", unit_price: "", stock_qty: "" });
     loadAll();
   };
 
-  const totalCash = collections
+  const startEditProduct = (p: Product) => {
+    setEditingProductId(p.id);
+    setPForm({
+      sku: p.sku,
+      name: p.name,
+      unit_price: String(p.unit_price),
+      stock_qty: String(p.stock_qty),
+    });
+  };
+
+  const handleDeleteProduct = async (p: Product) => {
+    if (!window.confirm(`Delete product "${p.name}"?`)) return;
+    await supabase.from("products").delete().eq("id", p.id);
+    loadAll();
+  };
+
+  const totalCash = filteredCollections
     .filter((c) => c.method === "cash")
     .reduce((sum, c) => sum + Number(c.amount), 0);
-  const totalCheque = collections
+  const totalCheque = filteredCollections
     .filter((c) => c.method === "cheque")
     .reduce((sum, c) => sum + Number(c.amount), 0);
-  const totalCredit = collections
+  const totalCredit = filteredCollections
     .filter((c) => c.method === "credit")
     .reduce((sum, c) => sum + Number(c.amount), 0);
 
@@ -86,8 +146,8 @@ export default function OrdersPage() {
             Orders, Collections & Catalog
           </h2>
           <p className="text-sm text-slate-500">
-            Approve field orders, track cash/cheque/credit collections & manage
-            products
+            Filter by Rep & Shop, approve orders, track cash/cheque/credit &
+            manage catalog
           </p>
         </div>
 
@@ -101,31 +161,76 @@ export default function OrdersPage() {
       </div>
 
       {/* Tabs */}
-      <div className="no-print flex gap-2 bg-slate-100 p-1 rounded-xl w-fit text-xs font-semibold">
-        <button
-          onClick={() => setTab("orders")}
-          className={`px-4 py-2 rounded-lg flex items-center gap-1.5 ${
-            tab === "orders" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-          }`}
-        >
-          <ShoppingCart className="w-3.5 h-3.5" /> Orders ({orders.length})
-        </button>
-        <button
-          onClick={() => setTab("collections")}
-          className={`px-4 py-2 rounded-lg flex items-center gap-1.5 ${
-            tab === "collections" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-          }`}
-        >
-          <Wallet className="w-3.5 h-3.5" /> Collections ({collections.length})
-        </button>
-        <button
-          onClick={() => setTab("products")}
-          className={`px-4 py-2 rounded-lg flex items-center gap-1.5 ${
-            tab === "products" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-          }`}
-        >
-          <Package className="w-3.5 h-3.5" /> Catalog ({products.length})
-        </button>
+      <div className="no-print flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-2 bg-slate-100 p-1 rounded-xl w-fit text-xs font-semibold">
+          <button
+            onClick={() => setTab("orders")}
+            className={`px-4 py-2 rounded-lg flex items-center gap-1.5 ${
+              tab === "orders" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+            }`}
+          >
+            <ShoppingCart className="w-3.5 h-3.5" /> Orders ({filteredOrders.length})
+          </button>
+          <button
+            onClick={() => setTab("collections")}
+            className={`px-4 py-2 rounded-lg flex items-center gap-1.5 ${
+              tab === "collections" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+            }`}
+          >
+            <Wallet className="w-3.5 h-3.5" /> Collections ({filteredCollections.length})
+          </button>
+          <button
+            onClick={() => setTab("products")}
+            className={`px-4 py-2 rounded-lg flex items-center gap-1.5 ${
+              tab === "products" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+            }`}
+          >
+            <Package className="w-3.5 h-3.5" /> Catalog ({products.length})
+          </button>
+        </div>
+
+        {tab !== "products" && (
+          <div className="flex flex-wrap gap-2 text-xs">
+            <select
+              value={repFilter}
+              onChange={(e) => setRepFilter(e.target.value)}
+              className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+            >
+              <option value="">All Reps</option>
+              {reps.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.full_name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={dealerFilter}
+              onChange={(e) => setDealerFilter(e.target.value)}
+              className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+            >
+              <option value="">All Shops</option>
+              {dealers.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.shop_name}
+                </option>
+              ))}
+            </select>
+
+            {tab === "collections" && (
+              <select
+                value={methodFilter}
+                onChange={(e) => setMethodFilter(e.target.value)}
+                className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="">All Methods</option>
+                <option value="cash">Cash</option>
+                <option value="cheque">Cheque</option>
+                <option value="credit">Credit</option>
+              </select>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Orders Tab */}
@@ -145,7 +250,7 @@ export default function OrdersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {orders.map((o) => (
+                {filteredOrders.map((o) => (
                   <tr key={o.id}>
                     <td className="px-4 py-3 font-mono font-semibold">{o.order_no}</td>
                     <td className="px-4 py-3 text-xs">{new Date(o.created_at).toLocaleString()}</td>
@@ -189,10 +294,10 @@ export default function OrdersPage() {
                     )}
                   </tr>
                 ))}
-                {orders.length === 0 && (
+                {filteredOrders.length === 0 && (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                      No field orders yet.
+                      No matching field orders.
                     </td>
                   </tr>
                 )}
@@ -239,7 +344,7 @@ export default function OrdersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {collections.map((c) => (
+                {filteredCollections.map((c) => (
                   <tr key={c.id}>
                     <td className="px-4 py-3 text-xs">{new Date(c.collected_at).toLocaleString()}</td>
                     <td className="px-4 py-3">{c.reps?.full_name ?? "-"}</td>
@@ -251,10 +356,10 @@ export default function OrdersPage() {
                     </td>
                   </tr>
                 ))}
-                {collections.length === 0 && (
+                {filteredCollections.length === 0 && (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                      No collections recorded yet.
+                      No matching collections.
                     </td>
                   </tr>
                 )}
@@ -264,13 +369,13 @@ export default function OrdersPage() {
         </div>
       )}
 
-      {/* Products Catalog Tab */}
+      {/* Products Catalog Tab (Admin Edit & Delete) */}
       {tab === "products" && (
         <div className="space-y-4">
           {isAdmin && (
             <form
-              onSubmit={handleAddProduct}
-              className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-3"
+              onSubmit={handleSaveProduct}
+              className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-3"
             >
               <input
                 required
@@ -290,16 +395,24 @@ export default function OrdersPage() {
                 required
                 type="number"
                 step="any"
-                placeholder="Unit Price (Rs.)"
+                placeholder="Price (Rs.)"
                 value={pForm.unit_price}
                 onChange={(e) => setPForm({ ...pForm, unit_price: e.target.value })}
+                className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+              <input
+                type="number"
+                placeholder="Stock Qty"
+                value={pForm.stock_qty}
+                onChange={(e) => setPForm({ ...pForm, stock_qty: e.target.value })}
                 className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
               />
               <button
                 type="submit"
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium"
               >
-                <Plus className="w-4 h-4" /> Add Product
+                <Plus className="w-4 h-4" />
+                {editingProductId ? "Update" : "Add"}
               </button>
             </form>
           )}
@@ -312,6 +425,7 @@ export default function OrdersPage() {
                   <th className="px-4 py-3">Product Name</th>
                   <th className="px-4 py-3">Unit Price (Rs.)</th>
                   <th className="px-4 py-3">Stock</th>
+                  {isAdmin && <th className="px-4 py-3">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -321,6 +435,26 @@ export default function OrdersPage() {
                     <td className="px-4 py-3 font-medium">{p.name}</td>
                     <td className="px-4 py-3">{Number(p.unit_price).toLocaleString()}</td>
                     <td className="px-4 py-3">{p.stock_qty}</td>
+                    {isAdmin && (
+                      <td className="px-4 py-3">
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => startEditProduct(p)}
+                            className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100"
+                            title="Edit Product"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteProduct(p)}
+                            className="p-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50"
+                            title="Delete Product"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

@@ -5,7 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>FieldTrack Rep</string>
+	<string>RouteForce</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Use Face ID / Touch ID for quick rep login.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

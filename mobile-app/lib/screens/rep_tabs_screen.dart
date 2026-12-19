@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../services/location_service.dart';
 
 class BeatsTab extends StatefulWidget {
@@ -100,7 +102,8 @@ class OrdersTab extends StatefulWidget {
 }
 
 class _OrdersTabState extends State<OrdersTab> {
-  List<Map<String, dynamic>> _dealers = [];
+  List<Map<String, dynamic>> _allDealers = [];
+  List<Map<String, dynamic>> _myDealers = [];
   List<Map<String, dynamic>> _products = [];
   final Map<String, int> _cart = {};
   String? _orderDealerId;
@@ -118,20 +121,36 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   Future<void> _load() async {
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     try {
       final dRes = await Supabase.instance.client
           .from('dealers')
           .select()
           .eq('is_active', true)
           .order('shop_name');
+      final bRes = await Supabase.instance.client
+          .from('beat_plans')
+          .select('dealer_id')
+          .eq('rep_id', widget.repId)
+          .eq('plan_date', today);
       final pRes = await Supabase.instance.client
           .from('products')
           .select()
           .eq('is_active', true)
           .order('name');
+
+      final dealersList = List<Map<String, dynamic>>.from(dRes);
+      final beatIds = (bRes as List).map((e) => e['dealer_id']).toSet();
+      final own = dealersList
+          .where((d) =>
+              beatIds.contains(d['id']) ||
+              d['created_by_rep_id'] == widget.repId)
+          .toList();
+
       if (mounted) {
         setState(() {
-          _dealers = List<Map<String, dynamic>>.from(dRes);
+          _allDealers = dealersList;
+          _myDealers = own;
           _products = List<Map<String, dynamic>>.from(pRes);
           _loading = false;
         });
@@ -177,7 +196,8 @@ class _OrdersTabState extends State<OrdersTab> {
         0,
         (s, i) => s + (i['line_total'] as double),
       );
-      final orderNo = 'ORD-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+      final orderNo =
+          'ORD-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
       final order = await Supabase.instance.client
           .from('orders')
           .insert({
@@ -205,7 +225,7 @@ class _OrdersTabState extends State<OrdersTab> {
 
   Future<void> _submitCollection() async {
     if (_colDealerId == null || _colAmtCtrl.text.trim().isEmpty) {
-      _toast('Select shop & enter amount.');
+      _toast('Select your shop & enter amount.');
       return;
     }
     setState(() => _busy = true);
@@ -215,9 +235,8 @@ class _OrdersTabState extends State<OrdersTab> {
         'dealer_id': _colDealerId,
         'amount': double.tryParse(_colAmtCtrl.text.trim()) ?? 0,
         'method': _colMethod,
-        'reference_no': _colRefCtrl.text.trim().isEmpty
-            ? null
-            : _colRefCtrl.text.trim(),
+        'reference_no':
+            _colRefCtrl.text.trim().isEmpty ? null : _colRefCtrl.text.trim(),
       });
       _colAmtCtrl.clear();
       _colRefCtrl.clear();
@@ -248,19 +267,21 @@ class _OrdersTabState extends State<OrdersTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('Place Sales Order',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: _orderDealerId,
                   hint: const Text('Select Shop'),
-                  items: _dealers
+                  items: _allDealers
                       .map((d) => DropdownMenuItem(
                             value: d['id'] as String,
                             child: Text(d['shop_name'] ?? ''),
                           ))
                       .toList(),
                   onChanged: (v) => setState(() => _orderDealerId = v),
-                  decoration: const InputDecoration(border: OutlineInputBorder()),
+                  decoration:
+                      const InputDecoration(border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
                 ..._products.map((p) {
@@ -320,20 +341,25 @@ class _OrdersTabState extends State<OrdersTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Record Payment / Collection',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                const Text('Record Payment (My Shops Only)',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: _colDealerId,
-                  hint: const Text('Select Shop'),
-                  items: _dealers
+                  hint: Text(_myDealers.isEmpty
+                      ? 'No shops assigned/registered to you'
+                      : 'Select Your Shop'),
+                  items: _myDealers
                       .map((d) => DropdownMenuItem(
                             value: d['id'] as String,
-                            child: Text(d['shop_name'] ?? ''),
+                            child: Text(
+                                '${d['shop_name']} (${d['dealer_code']})'),
                           ))
                       .toList(),
                   onChanged: (v) => setState(() => _colDealerId = v),
-                  decoration: const InputDecoration(border: OutlineInputBorder()),
+                  decoration:
+                      const InputDecoration(border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -361,8 +387,8 @@ class _OrdersTabState extends State<OrdersTab> {
                         ],
                         onChanged: (v) =>
                             setState(() => _colMethod = v ?? 'cash'),
-                        decoration:
-                            const InputDecoration(border: OutlineInputBorder()),
+                        decoration: const InputDecoration(
+                            border: OutlineInputBorder()),
                       ),
                     ),
                   ],
@@ -396,20 +422,28 @@ class _OrdersTabState extends State<OrdersTab> {
 
 class MoreTab extends StatefulWidget {
   final String repId;
-  const MoreTab({super.key, required this.repId});
+  final String repName;
+  final String repCode;
+  const MoreTab({
+    super.key,
+    required this.repId,
+    required this.repName,
+    required this.repCode,
+  });
 
   @override
   State<MoreTab> createState() => _MoreTabState();
 }
 
 class _MoreTabState extends State<MoreTab> {
-  final _shopCodeCtrl = TextEditingController();
   final _shopNameCtrl = TextEditingController();
   final _shopPhoneCtrl = TextEditingController();
   final _shopAddrCtrl = TextEditingController();
   final _expAmtCtrl = TextEditingController();
+  final _expOtherCtrl = TextEditingController();
   final _expDescCtrl = TextEditingController();
   String _expCat = 'petrol';
+  String? _expBillPhotoUrl;
   final _leaveReasonCtrl = TextEditingController();
   bool _busy = false;
   int _scansToday = 0;
@@ -451,46 +485,40 @@ class _MoreTabState extends State<MoreTab> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  Future<void> _markAttendance(String action) async {
-    setState(() => _busy = true);
-    final loc = await LocationService.getVerifiedPosition();
-    if (loc.position == null) {
-      _toast(loc.error ?? 'GPS required for attendance.');
-      setState(() => _busy = false);
-      return;
-    }
-    try {
-      await Supabase.instance.client.from('attendance').insert({
-        'rep_id': widget.repId,
-        'action': action,
-        'latitude': loc.position!.latitude,
-        'longitude': loc.position!.longitude,
-      });
-      _toast(action == 'start_day' ? 'Day Started! ✅' : 'Day Ended! ✅');
-    } catch (e) {
-      _toast('Attendance error: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
+  // Register New Dealer with Duplicate Name Check + Auto DLR-0001 + Pending Approval
   Future<void> _addOutlet() async {
-    if (_shopCodeCtrl.text.trim().isEmpty ||
-        _shopNameCtrl.text.trim().isEmpty) {
-      _toast('Enter dealer code & shop name.');
+    final name = _shopNameCtrl.text.trim();
+    if (name.isEmpty) {
+      _toast('Enter shop name.');
       return;
     }
     setState(() => _busy = true);
-    final loc = await LocationService.getVerifiedPosition();
-    if (loc.position == null) {
-      _toast(loc.error ?? 'Turn ON GPS to add outlet.');
-      setState(() => _busy = false);
-      return;
-    }
     try {
+      final dup = await Supabase.instance.client
+          .from('dealers')
+          .select('id, shop_name')
+          .ilike('shop_name', name)
+          .maybeSingle();
+
+      if (dup != null) {
+        _toast('Duplicate shop: "${dup['shop_name']}" already exists!');
+        setState(() => _busy = false);
+        return;
+      }
+
+      final loc = await LocationService.getVerifiedPosition();
+      if (loc.position == null) {
+        _toast(loc.error ?? 'Turn ON GPS to register dealer.');
+        setState(() => _busy = false);
+        return;
+      }
+
+      final nextCode =
+          await Supabase.instance.client.rpc('next_dealer_code') as String;
+
       await Supabase.instance.client.from('dealers').insert({
-        'dealer_code': _shopCodeCtrl.text.trim().toUpperCase(),
-        'shop_name': _shopNameCtrl.text.trim(),
+        'dealer_code': nextCode,
+        'shop_name': name,
         'phone': _shopPhoneCtrl.text.trim().isEmpty
             ? null
             : _shopPhoneCtrl.text.trim(),
@@ -499,13 +527,15 @@ class _MoreTabState extends State<MoreTab> {
             : _shopAddrCtrl.text.trim(),
         'latitude': loc.position!.latitude,
         'longitude': loc.position!.longitude,
-        'geofence_radius_m': 25,
+        'geofence_radius_m': 20,
+        'created_by_rep_id': widget.repId,
+        'approval_status': 'pending',
+        'is_active': false,
       });
-      _shopCodeCtrl.clear();
       _shopNameCtrl.clear();
       _shopPhoneCtrl.clear();
       _shopAddrCtrl.clear();
-      _toast('New outlet registered with GPS! ✅');
+      _toast('Submitted $nextCode! Pending Admin approval. ✅');
     } catch (e) {
       _toast('Outlet error: $e');
     } finally {
@@ -513,20 +543,51 @@ class _MoreTabState extends State<MoreTab> {
     }
   }
 
+  Future<void> _pickBillPhoto() async {
+    final picker = ImagePicker();
+    final photo = await picker.pickImage(
+      source: ImageSource.camera,
+      maxWidth: 500,
+      maxHeight: 500,
+      imageQuality: 60,
+    );
+    if (photo == null) return;
+    final bytes = await photo.readAsBytes();
+    setState(() {
+      _expBillPhotoUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+    });
+  }
+
   Future<void> _submitExpense() async {
-    if (_expAmtCtrl.text.trim().isEmpty) return;
+    if (_expAmtCtrl.text.trim().isEmpty) {
+      _toast('Enter amount.');
+      return;
+    }
+    if (_expCat == 'other' && _expOtherCtrl.text.trim().isEmpty) {
+      _toast('Enter reason for Other expense.');
+      return;
+    }
+    if (_expBillPhotoUrl == null) {
+      _toast('Bill photo is required!');
+      return;
+    }
     setState(() => _busy = true);
     try {
+      final desc = _expCat == 'other'
+          ? 'Other: ${_expOtherCtrl.text.trim()}${_expDescCtrl.text.trim().isNotEmpty ? ' | ${_expDescCtrl.text.trim()}' : ''}'
+          : (_expDescCtrl.text.trim().isEmpty ? null : _expDescCtrl.text.trim());
+
       await Supabase.instance.client.from('expenses').insert({
         'rep_id': widget.repId,
         'category': _expCat,
         'amount': double.tryParse(_expAmtCtrl.text.trim()) ?? 0,
-        'description': _expDescCtrl.text.trim().isEmpty
-            ? null
-            : _expDescCtrl.text.trim(),
+        'description': desc,
+        'receipt_photo_url': _expBillPhotoUrl,
       });
       _expAmtCtrl.clear();
+      _expOtherCtrl.clear();
       _expDescCtrl.clear();
+      setState(() => _expBillPhotoUrl = null);
       _toast('Expense claim submitted! ✅');
     } catch (e) {
       _toast('Expense error: $e');
@@ -539,15 +600,22 @@ class _MoreTabState extends State<MoreTab> {
     setState(() => _busy = true);
     try {
       final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final reason = _leaveReasonCtrl.text.trim();
       await Supabase.instance.client.from('leaves').insert({
         'rep_id': widget.repId,
         'leave_date': today,
-        'reason': _leaveReasonCtrl.text.trim().isEmpty
-            ? null
-            : _leaveReasonCtrl.text.trim(),
+        'reason': reason.isEmpty ? null : reason,
       });
       _leaveReasonCtrl.clear();
       _toast('Leave request submitted! ✅');
+
+      final msg = Uri.encodeComponent(
+        'RouteForce Leave Request\nRep: ${widget.repName} (ETF: ${widget.repCode})\nDate: $today\nReason: ${reason.isEmpty ? "-" : reason}',
+      );
+      final waUri = Uri.parse('https://wa.me/?text=$msg');
+      if (await canLaunchUrl(waUri)) {
+        await launchUrl(waUri, mode: LaunchMode.externalApplication);
+      }
     } catch (e) {
       _toast('Leave error: $e');
     } finally {
@@ -560,7 +628,6 @@ class _MoreTabState extends State<MoreTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Personal Summary
         Row(
           children: [
             Expanded(
@@ -604,7 +671,7 @@ class _MoreTabState extends State<MoreTab> {
         ),
         const SizedBox(height: 12),
 
-        // Daily Attendance
+        // Register New Dealer (Auto DLR-0001)
         Card(
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -616,64 +683,14 @@ class _MoreTabState extends State<MoreTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Daily Attendance (GPS)',
+                const Text('Register New Dealer (Auto DLR-0001)',
                     style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton(
-                        onPressed:
-                            _busy ? null : () => _markAttendance('start_day'),
-                        style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF059669)),
-                        child: const Text('Start Day'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed:
-                            _busy ? null : () => _markAttendance('end_day'),
-                        style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF0F172A)),
-                        child: const Text('End Day'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Register New Outlet
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: Color(0xFFE2E8F0)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Register New Outlet (Current GPS)',
-                    style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _shopCodeCtrl,
-                  decoration: const InputDecoration(
-                      labelText: 'Dealer Code (e.g. DLR-099)',
-                      border: OutlineInputBorder()),
-                ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: _shopNameCtrl,
                   decoration: const InputDecoration(
-                      labelText: 'Shop Name', border: OutlineInputBorder()),
+                      labelText: 'Shop Name * (duplicate checked)',
+                      border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -692,7 +709,7 @@ class _MoreTabState extends State<MoreTab> {
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: _busy ? null : _addOutlet,
-                    child: const Text('Save Outlet at GPS'),
+                    child: const Text('Submit Dealer for Approval'),
                   ),
                 ),
               ],
@@ -701,7 +718,7 @@ class _MoreTabState extends State<MoreTab> {
         ),
         const SizedBox(height: 12),
 
-        // Expense Claim
+        // Expense Claim (Other reason + Mandatory Bill Photo)
         Card(
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -740,18 +757,38 @@ class _MoreTabState extends State<MoreTab> {
                         controller: _expAmtCtrl,
                         keyboardType: TextInputType.number,
                         decoration: const InputDecoration(
-                            labelText: 'Amount (Rs.)',
+                            labelText: 'Amount (Rs.) *',
                             border: OutlineInputBorder()),
                       ),
                     ),
                   ],
                 ),
+                if (_expCat == 'other') ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _expOtherCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'Reason for Other *',
+                        border: OutlineInputBorder()),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 TextField(
                   controller: _expDescCtrl,
                   decoration: const InputDecoration(
-                      labelText: 'Bill Description',
+                      labelText: 'Optional Notes',
                       border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _pickBillPhoto,
+                    icon: const Icon(Icons.camera_alt),
+                    label: Text(_expBillPhotoUrl != null
+                        ? 'Bill Photo Attached ✅'
+                        : 'Capture Bill Photo *'),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -769,7 +806,7 @@ class _MoreTabState extends State<MoreTab> {
         ),
         const SizedBox(height: 12),
 
-        // Leave Request
+        // Leave Request (+ WhatsApp)
         Card(
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -781,13 +818,13 @@ class _MoreTabState extends State<MoreTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Request Leave (Today)',
+                const Text('Request Leave (Sends WhatsApp)',
                     style: TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: _leaveReasonCtrl,
                   decoration: const InputDecoration(
-                      labelText: 'Reason', border: OutlineInputBorder()),
+                      labelText: 'Reason *', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -796,7 +833,7 @@ class _MoreTabState extends State<MoreTab> {
                     onPressed: _busy ? null : _requestLeave,
                     style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF0F172A)),
-                    child: const Text('Submit Leave Request'),
+                    child: const Text('Submit Leave & WhatsApp'),
                   ),
                 ),
               ],

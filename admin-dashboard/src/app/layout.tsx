@@ -4,8 +4,8 @@ import { Sidebar } from "@/components/Sidebar";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FieldTrack Pro - Sales Rep Live QR Tracking",
-  description: "Real-time sales representative QR check-in and GPS monitoring dashboard",
+  title: "RouteForce — Techsas International (Pvt) Ltd",
+  description: "Real-time sales representative QR check-in, beat & GPS tracking dashboard",
 };
 
 export default function RootLayout({

@@ -45,7 +45,7 @@ class FieldTrackApp extends StatelessWidget {
         initialRepId != null && initialRepName != null && initialRepCode != null;
 
     return MaterialApp(
-      title: 'FieldTrack Rep',
+      title: 'RouteForce',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF059669),

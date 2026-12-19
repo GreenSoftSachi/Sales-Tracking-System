@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { Lock } from "lucide-react";
+import { RouteForceLogo } from "@/components/RouteForceLogo";
 
 export function AdminGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -30,6 +30,10 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
           localStorage.setItem(
             "fieldtrack_dashboard_user",
             d.fullName ?? d.username ?? "User"
+          );
+          localStorage.setItem(
+            "fieldtrack_dashboard_permissions",
+            JSON.stringify(d.permissions ?? [])
           );
         }
       })
@@ -69,6 +73,10 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
           "fieldtrack_dashboard_user",
           data.fullName ?? data.username ?? "User"
         );
+        localStorage.setItem(
+          "fieldtrack_dashboard_permissions",
+          JSON.stringify(data.permissions ?? [])
+        );
         setAuthenticated(true);
       } else {
         setError(data.error ?? "Incorrect username or password.");
@@ -82,15 +90,11 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
           className="w-full max-w-sm bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4"
         >
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center">
-              <Lock className="w-5 h-5" />
-            </div>
+            <RouteForceLogo size={42} />
             <div>
-              <h1 className="font-bold text-lg text-slate-900">
-                FieldTrack Dashboard
-              </h1>
+              <h1 className="font-bold text-lg text-slate-900">RouteForce</h1>
               <p className="text-xs text-slate-500">
-                Sign in as Admin or Supervisor
+                Techsas International (Pvt) Ltd • Login
               </p>
             </div>
           </div>

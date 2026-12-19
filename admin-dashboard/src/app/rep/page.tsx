@@ -10,14 +10,18 @@ import {
   MapPin,
   Navigation,
   QrCode,
+  Receipt,
   RefreshCw,
+  Route,
   ShieldAlert,
+  ShoppingCart,
   Store,
   XCircle,
 } from "lucide-react";
 import { RepExtras } from "@/components/RepExtras";
+import { RouteForceLogo } from "@/components/RouteForceLogo";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { Rep } from "@/lib/types";
+import type { BeatPlan, Rep } from "@/lib/types";
 
 interface ScanFeedback {
   ok: boolean;
@@ -33,6 +37,12 @@ interface ActiveVisit {
   anchor_lng: number;
   radius_m: number;
   checked_in_at: string;
+}
+
+interface RepStatusNotice {
+  id: string;
+  label: string;
+  status: "approved" | "rejected" | "pending";
 }
 
 const OFFLINE_QUEUE_KEY = "fieldtrack_offline_queue";
@@ -76,12 +86,16 @@ export default function RepMobileWebPage() {
   const [gpsEnabled, setGpsEnabled] = useState<boolean>(true);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
   const [offlineCount, setOfflineCount] = useState<number>(0);
-  const [repTab, setRepTab] = useState<"scan" | "beats" | "orders" | "more">("scan");
 
   const [checkDisplay, setCheckDisplay] = useState(false);
   const [checkStock, setCheckStock] = useState(false);
   const [checkOrder, setCheckOrder] = useState(false);
   const [visitNotes, setVisitNotes] = useState("");
+  const [repTab, setRepTab] = useState<"scan" | "beats" | "orders" | "more">("scan");
+
+  const [statusNotices, setStatusNotices] = useState<RepStatusNotice[]>([]);
+  const [todayBeats, setTodayBeats] = useState<BeatPlan[]>([]);
+  const nearbyNotifiedRef = useRef<Set<string>>(new Set());
 
   const scannerRef = useRef<unknown>(null);
   const watchIdRef = useRef<number | null>(null);
@@ -123,12 +137,70 @@ export default function RepMobileWebPage() {
         setFeedback({
           ok: true,
           title: `Synced ${synced} Offline Scan(s)`,
-          details: "Saved offline visits have been uploaded to the live dashboard.",
+          details: "Saved offline visits have been uploaded.",
         });
       }
     } catch {
-      // ignore if still offline
+      // ignore
     }
+  }, []);
+
+  // Load Rep's notifications (Approved Green / Rejected Red / Pending Amber) & Today Beats
+  const loadRepUpdates = useCallback(async (repId: string) => {
+    if (!isSupabaseConfigured) return;
+    const today = new Date().toISOString().slice(0, 10);
+
+    const [lRes, eRes, dRes, bRes] = await Promise.all([
+      supabase
+        .from("leaves")
+        .select("id, leave_date, status")
+        .eq("rep_id", repId)
+        .order("created_at", { ascending: false })
+        .limit(3),
+      supabase
+        .from("expenses")
+        .select("id, category, amount, status")
+        .eq("rep_id", repId)
+        .order("created_at", { ascending: false })
+        .limit(3),
+      supabase
+        .from("dealers")
+        .select("id, shop_name, approval_status")
+        .eq("created_by_rep_id", repId)
+        .order("created_at", { ascending: false })
+        .limit(3),
+      supabase
+        .from("beat_plans")
+        .select("*, dealers(id, dealer_code, shop_name, latitude, longitude)")
+        .eq("rep_id", repId)
+        .eq("plan_date", today),
+    ]);
+
+    const notices: RepStatusNotice[] = [];
+    (lRes.data ?? []).forEach((l) =>
+      notices.push({
+        id: `lv-${l.id}`,
+        label: `Leave (${l.leave_date}): ${String(l.status).toUpperCase()}`,
+        status: l.status as "approved" | "rejected" | "pending",
+      })
+    );
+    (eRes.data ?? []).forEach((ex) =>
+      notices.push({
+        id: `ex-${ex.id}`,
+        label: `Expense (${ex.category} Rs.${ex.amount}): ${String(ex.status).toUpperCase()}`,
+        status: ex.status as "approved" | "rejected" | "pending",
+      })
+    );
+    (dRes.data ?? []).forEach((dl) =>
+      notices.push({
+        id: `dl-${dl.id}`,
+        label: `Dealer "${dl.shop_name}": ${String(dl.approval_status ?? "pending").toUpperCase()}`,
+        status: (dl.approval_status ?? "pending") as "approved" | "rejected" | "pending",
+      })
+    );
+    setStatusNotices(notices);
+
+    if (bRes.data) setTodayBeats(bRes.data as BeatPlan[]);
   }, []);
 
   useEffect(() => {
@@ -147,7 +219,9 @@ export default function RepMobileWebPage() {
     const saved = localStorage.getItem("fieldtrack_rep");
     if (saved) {
       try {
-        setRep(JSON.parse(saved) as Rep);
+        const parsed = JSON.parse(saved) as Rep;
+        setRep(parsed);
+        loadRepUpdates(parsed.id);
       } catch {
         localStorage.removeItem("fieldtrack_rep");
       }
@@ -166,7 +240,7 @@ export default function RepMobileWebPage() {
     const handleOnline = () => syncOfflineQueue();
     window.addEventListener("online", handleOnline);
     return () => window.removeEventListener("online", handleOnline);
-  }, [loadOfflineCount, syncOfflineQueue]);
+  }, [loadOfflineCount, syncOfflineQueue, loadRepUpdates]);
 
   const stopScanner = useCallback(async () => {
     const instance = scannerRef.current as {
@@ -177,9 +251,7 @@ export default function RepMobileWebPage() {
       try {
         await instance.stop();
         instance.clear?.();
-      } catch {
-        // ignore
-      }
+      } catch {}
     }
     scannerRef.current = null;
     setScanning(false);
@@ -207,7 +279,7 @@ export default function RepMobileWebPage() {
     setOfflineCount(list.length);
   };
 
-  // Continuous GPS-Always-ON & 25m Auto-Exit Monitor
+  // Continuous GPS-Always-ON + 10m Shop Proximity Vibration + 20m Auto-Exit
   useEffect(() => {
     clearGeoWatch();
     if (!rep) return;
@@ -225,11 +297,33 @@ export default function RepMobileWebPage() {
         setGpsEnabled(true);
         setGpsErrorMsg(null);
 
+        // 10m Shop Proximity Alert (Vibration + Banner)
         if (!activeVisit) {
+          for (const b of todayBeats) {
+            const dLat = b.dealers?.latitude;
+            const dLng = b.dealers?.longitude;
+            if (dLat == null || dLng == null) continue;
+            const distToShop = haversineMeters(
+              dLat,
+              dLng,
+              pos.coords.latitude,
+              pos.coords.longitude
+            );
+            if (distToShop <= 10 && !nearbyNotifiedRef.current.has(b.dealer_id)) {
+              nearbyNotifiedRef.current.add(b.dealer_id);
+              if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+              setFeedback({
+                ok: true,
+                title: `Near ${b.dealers?.shop_name ?? "Shop"} (${Math.round(distToShop)}m)`,
+                details: "Don't forget to scan the Shop QR Code to Check-In!",
+              });
+            }
+          }
           setLiveDistanceM(null);
           return;
         }
 
+        // 20m Auto-Exit Watcher
         const dist = haversineMeters(
           activeVisit.anchor_lat,
           activeVisit.anchor_lng,
@@ -272,14 +366,12 @@ export default function RepMobileWebPage() {
           setActiveVisit(null);
           setLiveDistanceM(null);
 
-          if (navigator.vibrate) {
-            navigator.vibrate([250, 100, 250]);
-          }
+          if (navigator.vibrate) navigator.vibrate([250, 100, 250]);
 
           setFeedback({
             ok: false,
             title: `Exited Shop: ${activeVisit.shop_name}`,
-            details: `Moved ${Math.round(dist)}m away (limit ${activeVisit.radius_m}m). Auto Check-Out recorded at ${new Date().toLocaleTimeString()}.`,
+            details: `Moved ${Math.round(dist)}m away (limit ${activeVisit.radius_m}m). Auto Check-Out recorded.`,
           });
         }
       },
@@ -294,10 +386,8 @@ export default function RepMobileWebPage() {
       { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
     );
 
-    return () => {
-      clearGeoWatch();
-    };
-  }, [rep, activeVisit, clearGeoWatch]);
+    return () => clearGeoWatch();
+  }, [rep, activeVisit, todayBeats, clearGeoWatch]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -324,7 +414,7 @@ export default function RepMobileWebPage() {
         full_name: fullNameInput.trim(),
         phone: phoneInput.trim() || null,
         pin,
-        is_active: false, // Pending Admin approval
+        is_active: false,
       });
       setLoggingIn(false);
       if (error) {
@@ -374,6 +464,7 @@ export default function RepMobileWebPage() {
       localStorage.removeItem("fieldtrack_rep");
     }
     setRep(data as Rep);
+    loadRepUpdates((data as Rep).id);
   };
 
   const handleForgotPin = async () => {
@@ -396,7 +487,7 @@ export default function RepMobileWebPage() {
       return;
     }
     setSignupSuccess(
-      `PIN reset request sent for ETF ${code}. Ask Admin to check Sales Reps & share your new PIN.`
+      `PIN reset request sent for ETF ${code}. Ask Admin to share your new PIN.`
     );
   };
 
@@ -454,7 +545,6 @@ export default function RepMobileWebPage() {
         p_notes: combinedNotes,
       };
 
-      // Offline mode: queue checkout of previous shop (if switching) + new scan
       if (!navigator.onLine) {
         if (
           checkType === "check_in" &&
@@ -487,13 +577,10 @@ export default function RepMobileWebPage() {
             qr_token: cleanToken,
             anchor_lat: pos.coords.latitude,
             anchor_lng: pos.coords.longitude,
-            radius_m: 25,
+            radius_m: 20,
             checked_in_at: new Date().toISOString(),
           };
-          localStorage.setItem(
-            "fieldtrack_active_visit",
-            JSON.stringify(offlineVisit)
-          );
+          localStorage.setItem("fieldtrack_active_visit", JSON.stringify(offlineVisit));
           setActiveVisit(offlineVisit);
           setLiveDistanceM(0);
         } else {
@@ -505,9 +592,7 @@ export default function RepMobileWebPage() {
         setFeedback({
           ok: true,
           title: "Saved Offline (GPS Recorded)",
-          details: `No mobile data. Scan & GPS (${pos.coords.latitude.toFixed(
-            4
-          )}, ${pos.coords.longitude.toFixed(4)}) saved and will auto-sync.`,
+          details: "No mobile data. Scan & GPS saved and will auto-sync.",
         });
         return;
       }
@@ -519,13 +604,6 @@ export default function RepMobileWebPage() {
       const distText =
         data.distance_m != null ? `${Math.round(data.distance_m)}m away` : "N/A";
 
-      const switchedFrom =
-        checkType === "check_in" &&
-        activeVisit &&
-        activeVisit.qr_token !== (data.qr_token ?? cleanToken)
-          ? activeVisit.shop_name
-          : null;
-
       if (checkType === "check_in") {
         const visit: ActiveVisit = {
           shop_name: data.shop_name,
@@ -533,7 +611,7 @@ export default function RepMobileWebPage() {
           qr_token: data.qr_token ?? cleanToken,
           anchor_lat: data.shop_latitude ?? pos.coords.latitude,
           anchor_lng: data.shop_longitude ?? pos.coords.longitude,
-          radius_m: data.geofence_radius_m ?? 25,
+          radius_m: data.geofence_radius_m ?? 20,
           checked_in_at: data.scanned_at,
         };
         localStorage.setItem("fieldtrack_active_visit", JSON.stringify(visit));
@@ -548,21 +626,15 @@ export default function RepMobileWebPage() {
       setFeedback({
         ok: true,
         title: `Verified: ${data.shop_name}`,
-        details: `${
-          switchedFrom ? `Auto checked-out of ${switchedFrom}. ` : ""
-        }Code: ${data.dealer_code} • ${timeStr} • ${distText} (${
-          data.is_within_geofence ? "Within 25m Range" : "Out of Range"
+        details: `Code: ${data.dealer_code} • ${timeStr} • ${distText} (${
+          data.is_within_geofence ? "Within 20m Range" : "Out of Range"
         })`,
       });
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : "Please turn ON Location/GPS and try again.";
       setFeedback({
         ok: false,
         title: "Scan Failed",
-        details: msg,
+        details: err instanceof Error ? err.message : "Turn ON GPS and try again.",
       });
     } finally {
       setBusy(false);
@@ -647,9 +719,6 @@ export default function RepMobileWebPage() {
 
     try {
       const pos = await getGpsPosition();
-      setGpsEnabled(true);
-      setGpsErrorMsg(null);
-
       const { error } = await supabase.from("rep_locations").upsert({
         rep_id: rep.id,
         latitude: pos.coords.latitude,
@@ -658,29 +727,67 @@ export default function RepMobileWebPage() {
         is_mock_location: false,
         updated_at: new Date().toISOString(),
       });
-
       if (error) throw new Error(error.message);
 
       setLastPing(new Date().toLocaleTimeString());
       setFeedback({
         ok: true,
         title: "Live Location Updated",
-        details: `GPS (${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(
-          5
-        )}) sent to Admin Map.`,
+        details: `GPS (${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}) sent.`,
       });
     } catch (err) {
       setFeedback({
         ok: false,
         title: "Location Error",
-        details:
-          err instanceof Error
-            ? err.message
-            : "Please turn ON Location/GPS and allow browser permission.",
+        details: err instanceof Error ? err.message : "Turn ON GPS and try again.",
       });
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSelfieUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !rep) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        const size = 160;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+        const { error } = await supabase
+          .from("reps")
+          .update({ avatar_url: dataUrl })
+          .eq("id", rep.id);
+
+        if (error) {
+          setFeedback({ ok: false, title: "Selfie Failed", details: error.message });
+          return;
+        }
+        const updated = { ...rep, avatar_url: dataUrl };
+        setRep(updated);
+        localStorage.setItem("fieldtrack_rep", JSON.stringify(updated));
+        setFeedback({
+          ok: true,
+          title: "Selfie Updated!",
+          details: "Your photo now appears on the RouteForce Live Map.",
+        });
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
   };
 
   if (!rep) {
@@ -691,15 +798,11 @@ export default function RepMobileWebPage() {
           className="w-full max-w-sm bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4"
         >
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-              <QrCode className="w-6 h-6" />
-            </div>
+            <RouteForceLogo size={42} />
             <div>
-              <h1 className="font-bold text-lg text-slate-900">
-                FieldTrack Rep
-              </h1>
+              <h1 className="font-bold text-lg text-slate-900">RouteForce</h1>
               <p className="text-xs text-slate-500">
-                Online/Offline QR & 25m Auto-Exit
+                Techsas International (Pvt) Ltd
               </p>
             </div>
           </div>
@@ -712,9 +815,7 @@ export default function RepMobileWebPage() {
                 setLoginError("");
               }}
               className={`py-2 rounded-lg text-xs font-semibold ${
-                authMode === "signin"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600"
+                authMode === "signin" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
               }`}
             >
               Sign In
@@ -727,9 +828,7 @@ export default function RepMobileWebPage() {
                 setSignupSuccess("");
               }}
               className={`py-2 rounded-lg text-xs font-semibold ${
-                authMode === "signup"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600"
+                authMode === "signup" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
               }`}
             >
               New Rep Sign Up
@@ -770,7 +869,7 @@ export default function RepMobileWebPage() {
             </label>
             <input
               required
-              placeholder="e.g. 4521"
+              placeholder="e.g. 268"
               value={empCodeInput}
               onChange={(e) => setEmpCodeInput(e.target.value)}
               className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm uppercase"
@@ -827,75 +926,20 @@ export default function RepMobileWebPage() {
             disabled={loggingIn}
             className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
           >
-            {loggingIn
-              ? "Please wait..."
-              : authMode === "signup"
-              ? "Register Rep"
-              : "Sign In"}
+            {loggingIn ? "Please wait..." : authMode === "signup" ? "Register Rep" : "Sign In"}
           </button>
         </form>
       </div>
     );
   }
 
-  const handleSelfieUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file || !rep) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = async () => {
-        const size = 160;
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-
-        const minSide = Math.min(img.width, img.height);
-        const sx = (img.width - minSide) / 2;
-        const sy = (img.height - minSide) / 2;
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.65);
-        const { error } = await supabase
-          .from("reps")
-          .update({ avatar_url: dataUrl })
-          .eq("id", rep.id);
-
-        if (error) {
-          setFeedback({
-            ok: false,
-            title: "Selfie Upload Failed",
-            details: error.message,
-          });
-          return;
-        }
-
-        const updated = { ...rep, avatar_url: dataUrl };
-        setRep(updated);
-        localStorage.setItem("fieldtrack_rep", JSON.stringify(updated));
-        setFeedback({
-          ok: true,
-          title: "Selfie Updated!",
-          details: "Your photo will now appear on the Admin Live Map.",
-        });
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  };
-
   return (
-    <div className="max-w-md mx-auto space-y-4 pb-10">
-      {/* Header */}
+    <div className="max-w-md mx-auto space-y-3 pb-10">
+      {/* Header with RouteForce Logo + Rep Selfie */}
       <div className="bg-slate-900 text-white p-4 rounded-2xl flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <label
-            className="relative w-12 h-12 rounded-full bg-slate-700 border-2 border-emerald-400 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer"
+            className="relative w-12 h-12 rounded-full bg-slate-700 border-2 border-amber-400 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer"
             title="Take / Update Selfie"
           >
             {rep.avatar_url ? (
@@ -905,7 +949,7 @@ export default function RepMobileWebPage() {
                 className="w-full h-full object-cover"
               />
             ) : (
-              <Camera className="w-5 h-5 text-emerald-300" />
+              <Camera className="w-5 h-5 text-amber-300" />
             )}
             <input
               type="file"
@@ -933,14 +977,119 @@ export default function RepMobileWebPage() {
         </div>
         <button
           onClick={handleLogout}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 text-xs hover:bg-slate-700"
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 text-xs hover:bg-slate-700 shrink-0"
         >
           <LogOut className="w-3.5 h-3.5" />
           Logout
         </button>
       </div>
 
-      {/* GPS Always-On Blocker Warning */}
+      {/* DAILY ATTENDANCE AT THE VERY TOP */}
+      <div className="bg-white p-3 rounded-2xl border border-slate-200 grid grid-cols-2 gap-2">
+        <button
+          onClick={() => recordAttendance("start_day")}
+          disabled={busy || !gpsEnabled}
+          className="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50"
+        >
+          Start Day (Duty On)
+        </button>
+        <button
+          onClick={() => recordAttendance("end_day")}
+          disabled={busy || !gpsEnabled}
+          className="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50"
+        >
+          End Day (Duty Off)
+        </button>
+      </div>
+
+      {/* UI #1: 2x2 QUICK ACTION TILES */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setRepTab("scan")}
+          className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition ${
+            repTab === "scan"
+              ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+              : "bg-white text-slate-900 border-slate-200"
+          }`}
+        >
+          <QrCode className="w-5 h-5 shrink-0" />
+          <div>
+            <p className="text-xs font-bold">QR Scan</p>
+            <p className="text-[10px] opacity-80">Check-In / Out</p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setRepTab("beats")}
+          className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition ${
+            repTab === "beats"
+              ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+              : "bg-white text-slate-900 border-slate-200"
+          }`}
+        >
+          <Route className="w-5 h-5 shrink-0" />
+          <div>
+            <p className="text-xs font-bold">Beat Plan</p>
+            <p className="text-[10px] opacity-80">Today&apos;s Shops</p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setRepTab("orders")}
+          className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition ${
+            repTab === "orders"
+              ? "bg-amber-600 text-white border-amber-600 shadow-sm"
+              : "bg-white text-slate-900 border-slate-200"
+          }`}
+        >
+          <ShoppingCart className="w-5 h-5 shrink-0" />
+          <div>
+            <p className="text-xs font-bold">Order & Pay</p>
+            <p className="text-[10px] opacity-80">Sales & Cash</p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setRepTab("more")}
+          className={`p-3 rounded-2xl border text-left flex items-center gap-2.5 transition ${
+            repTab === "more"
+              ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+              : "bg-white text-slate-900 border-slate-200"
+          }`}
+        >
+          <Receipt className="w-5 h-5 shrink-0" />
+          <div>
+            <p className="text-xs font-bold">Expense / More</p>
+            <p className="text-[10px] opacity-80">Leave & Dealers</p>
+          </div>
+        </button>
+      </div>
+
+      {/* Approval Notifications (Green Approved / Red Rejected / Amber Pending) */}
+      {statusNotices.length > 0 && (
+        <div className="space-y-1.5">
+          {statusNotices.slice(0, 3).map((n) => (
+            <div
+              key={n.id}
+              className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
+                n.status === "approved"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : n.status === "rejected"
+                  ? "bg-rose-50 border-rose-200 text-rose-800"
+                  : "bg-amber-50 border-amber-200 text-amber-800"
+              }`}
+            >
+              {n.label}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* GPS Always-On Blocker */}
       {!gpsEnabled && (
         <div className="p-4 rounded-2xl bg-rose-600 text-white flex items-start gap-3 shadow-md">
           <ShieldAlert className="w-6 h-6 shrink-0 mt-0.5" />
@@ -953,7 +1102,6 @@ export default function RepMobileWebPage() {
         </div>
       )}
 
-      {/* Offline Queue Banner */}
       {offlineCount > 0 && (
         <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between text-xs text-amber-900">
           <span className="flex items-center gap-2 font-medium">
@@ -969,7 +1117,6 @@ export default function RepMobileWebPage() {
         </div>
       )}
 
-      {/* Active Visit 25m Geofence Monitor */}
       {activeVisit && (
         <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 space-y-1.5">
           <div className="flex items-center justify-between">
@@ -985,12 +1132,11 @@ export default function RepMobileWebPage() {
           <p className="font-bold text-slate-900">{activeVisit.shop_name}</p>
           <p className="text-xs text-slate-600 flex items-center gap-1">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            Moving &gt;{activeVisit.radius_m}m away OR scanning another shop will auto check-out this shop.
+            Moving &gt;{activeVisit.radius_m}m away OR scanning another shop auto checks-out.
           </p>
         </div>
       )}
 
-      {/* Feedback Banner */}
       {feedback && (
         <div
           className={`p-4 rounded-2xl border text-sm flex items-start gap-3 ${
@@ -1011,31 +1157,6 @@ export default function RepMobileWebPage() {
         </div>
       )}
 
-      {/* Tab Switcher (Clean Rep View) */}
-      <div className="grid grid-cols-4 gap-1 bg-slate-200/70 p-1 rounded-xl text-[11px] font-semibold">
-        {(
-          [
-            ["scan", "Scan"],
-            ["beats", "Beats"],
-            ["orders", "Order/Pay"],
-            ["more", "More"],
-          ] as const
-        ).map(([val, label]) => (
-          <button
-            key={val}
-            type="button"
-            onClick={() => setRepTab(val)}
-            className={`py-2 rounded-lg transition ${
-              repTab === val
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       {repTab !== "scan" ? (
         <RepExtras
           rep={rep}
@@ -1043,151 +1164,123 @@ export default function RepMobileWebPage() {
           onMessage={(ok, title, details) => setFeedback({ ok, title, details })}
         />
       ) : (
-      <>
-      {/* Check-in / Check-out */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-4">
-        <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
-          <button
-            type="button"
-            onClick={() => setCheckType("check_in")}
-            className={`py-2 rounded-lg text-xs font-semibold transition ${
-              checkType === "check_in"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600"
-            }`}
-          >
-            Shop Check-In
-          </button>
-          <button
-            type="button"
-            onClick={() => setCheckType("check_out")}
-            className={`py-2 rounded-lg text-xs font-semibold transition ${
-              checkType === "check_out"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600"
-            }`}
-          >
-            Shop Check-Out
-          </button>
-        </div>
+        <>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-4">
+            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setCheckType("check_in")}
+                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                  checkType === "check_in"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600"
+                }`}
+              >
+                Shop Check-In
+              </button>
+              <button
+                type="button"
+                onClick={() => setCheckType("check_out")}
+                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                  checkType === "check_out"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600"
+                }`}
+              >
+                Shop Check-Out
+              </button>
+            </div>
 
-        {!scanning ? (
-          <button
-            onClick={startScanner}
-            disabled={busy || !gpsEnabled}
-            className="w-full py-4 rounded-xl bg-emerald-600 text-white font-bold text-base flex items-center justify-center gap-2 hover:bg-emerald-700 disabled:opacity-50"
-          >
-            <QrCode className="w-6 h-6" />
-            {busy ? "Recording GPS & Scan..." : "SCAN SHOP QR CODE"}
-          </button>
-        ) : (
-          <div className="space-y-3">
-            <div
-              id="qr-reader"
-              className="w-full rounded-xl overflow-hidden border border-slate-200"
-            />
+            {!scanning ? (
+              <button
+                onClick={startScanner}
+                disabled={busy || !gpsEnabled}
+                className="w-full py-4 rounded-xl bg-emerald-600 text-white font-bold text-base flex items-center justify-center gap-2 hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <QrCode className="w-6 h-6" />
+                {busy ? "Recording GPS & Scan..." : "SCAN SHOP QR CODE"}
+              </button>
+            ) : (
+              <div className="space-y-3">
+                <div
+                  id="qr-reader"
+                  className="w-full rounded-xl overflow-hidden border border-slate-200"
+                />
+                <button
+                  onClick={stopScanner}
+                  className="w-full py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-700"
+                >
+                  Cancel Scanner
+                </button>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-100 space-y-2">
+              <p className="text-xs font-semibold text-slate-700">
+                Shop Visit Checklist (attached to next scan)
+              </p>
+              <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checkDisplay}
+                    onChange={(e) => setCheckDisplay(e.target.checked)}
+                  />
+                  Display
+                </label>
+                <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checkStock}
+                    onChange={(e) => setCheckStock(e.target.checked)}
+                  />
+                  Stock
+                </label>
+                <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checkOrder}
+                    onChange={(e) => setCheckOrder(e.target.checked)}
+                  />
+                  Order
+                </label>
+              </div>
+              <input
+                type="text"
+                placeholder="Optional visit notes..."
+                value={visitNotes}
+                onChange={(e) => setVisitNotes(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-blue-600" />
+                <span className="text-sm font-semibold text-slate-900">
+                  Share Live Location
+                </span>
+              </div>
+              {lastPing && (
+                <span className="text-xs text-slate-500">Last: {lastPing}</span>
+              )}
+            </div>
             <button
-              onClick={stopScanner}
-              className="w-full py-2.5 rounded-xl border border-slate-300 text-sm font-medium text-slate-700"
+              onClick={sendLiveLocationPing}
+              disabled={busy || !gpsEnabled}
+              className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium flex items-center justify-center gap-2 hover:bg-slate-800 disabled:opacity-50"
             >
-              Cancel Scanner
+              {busy ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <Navigation className="w-4 h-4" />
+              )}
+              Send Live GPS Location Now
             </button>
           </div>
-        )}
-
-        <p className="text-[11px] text-center text-slate-500">
-          Works Online & Offline • GPS stays active & auto-syncs when online.
-        </p>
-
-        {/* Shop Visit Checklist & Notes */}
-        <div className="pt-3 border-t border-slate-100 space-y-2">
-          <p className="text-xs font-semibold text-slate-700">
-            Shop Visit Checklist (attached to next scan)
-          </p>
-          <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-            <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={checkDisplay}
-                onChange={(e) => setCheckDisplay(e.target.checked)}
-              />
-              Display
-            </label>
-            <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={checkStock}
-                onChange={(e) => setCheckStock(e.target.checked)}
-              />
-              Stock
-            </label>
-            <label className="flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={checkOrder}
-                onChange={(e) => setCheckOrder(e.target.checked)}
-              />
-              Order
-            </label>
-          </div>
-          <input
-            type="text"
-            placeholder="Optional visit notes..."
-            value={visitNotes}
-            onChange={(e) => setVisitNotes(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs"
-          />
-        </div>
-      </div>
-
-      {/* Daily Attendance (Start Day / End Day) */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2">
-        <p className="text-sm font-semibold text-slate-900">Daily Attendance</p>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            onClick={() => recordAttendance("start_day")}
-            disabled={busy || !gpsEnabled}
-            className="py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50"
-          >
-            Start Day
-          </button>
-          <button
-            onClick={() => recordAttendance("end_day")}
-            disabled={busy || !gpsEnabled}
-            className="py-2.5 rounded-xl bg-slate-800 text-white text-xs font-semibold hover:bg-slate-900 disabled:opacity-50"
-          >
-            End Day
-          </button>
-        </div>
-      </div>
-
-      {/* Live Location Ping */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-blue-600" />
-            <span className="text-sm font-semibold text-slate-900">
-              Share Live Location
-            </span>
-          </div>
-          {lastPing && (
-            <span className="text-xs text-slate-500">Last: {lastPing}</span>
-          )}
-        </div>
-        <button
-          onClick={sendLiveLocationPing}
-          disabled={busy || !gpsEnabled}
-          className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium flex items-center justify-center gap-2 hover:bg-slate-800 disabled:opacity-50"
-        >
-          {busy ? (
-            <RefreshCw className="w-4 h-4 animate-spin" />
-          ) : (
-            <Navigation className="w-4 h-4" />
-          )}
-          Send Live GPS Location Now
-        </button>
-      </div>
-      </>
+        </>
       )}
     </div>
   );

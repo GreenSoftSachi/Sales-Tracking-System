@@ -3,6 +3,15 @@ import { createClient } from "@supabase/supabase-js";
 
 const COOKIE_NAME = "fieldtrack_admin_session";
 const EXPECTED_PASSWORD = process.env.ADMIN_PASSWORD ?? "Techsas@..2026#";
+const ALL_PERMS = [
+  "live_map",
+  "dealers",
+  "beats",
+  "orders",
+  "expenses",
+  "reps",
+  "reports",
+];
 
 function getSupabase() {
   return createClient(
@@ -22,14 +31,23 @@ export async function GET(req: NextRequest) {
         role: "admin",
         username: "admin",
         fullName: "Administrator",
+        permissions: ALL_PERMS,
       });
     }
     const parsed = JSON.parse(decodeURIComponent(raw)) as {
-      role: "admin" | "viewer";
+      role: "admin" | "manager" | "viewer";
       username: string;
       fullName: string;
+      permissions?: string[];
     };
-    return NextResponse.json({ authenticated: true, ...parsed });
+    return NextResponse.json({
+      authenticated: true,
+      ...parsed,
+      permissions:
+        parsed.role === "admin"
+          ? ALL_PERMS
+          : parsed.permissions ?? ALL_PERMS,
+    });
   } catch {
     return NextResponse.json({ authenticated: false });
   }
@@ -45,12 +63,12 @@ export async function POST(req: NextRequest) {
     const password = body.password ?? "";
 
     let session: {
-      role: "admin" | "viewer";
+      role: "admin" | "manager" | "viewer";
       username: string;
       fullName: string;
+      permissions: string[];
     } | null = null;
 
-    // 1. Check master Admin password (works with blank username or "admin")
     if (
       (!username || username === "admin") &&
       password === EXPECTED_PASSWORD
@@ -59,22 +77,25 @@ export async function POST(req: NextRequest) {
         role: "admin",
         username: "admin",
         fullName: "Administrator",
+        permissions: ALL_PERMS,
       };
     } else if (username && password) {
-      // 2. Check dashboard_users table for sub-users (admin or viewer)
       const supabase = getSupabase();
       const { data } = await supabase
         .from("dashboard_users")
-        .select("username, password, full_name, role, is_active")
+        .select("username, password, full_name, role, permissions, is_active")
         .eq("username", username)
         .eq("is_active", true)
         .maybeSingle();
 
       if (data && data.password === password) {
         session = {
-          role: data.role as "admin" | "viewer",
+          role: data.role as "admin" | "manager" | "viewer",
           username: data.username,
           fullName: data.full_name,
+          permissions: Array.isArray(data.permissions)
+            ? (data.permissions as string[])
+            : ALL_PERMS,
         };
       }
     }

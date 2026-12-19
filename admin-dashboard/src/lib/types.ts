@@ -20,6 +20,7 @@ export interface DashboardUser {
   password: string;
   full_name: string;
   role: "admin" | "manager" | "viewer";
+  permissions?: string[];
   is_active: boolean;
   created_at: string;
 }
@@ -49,6 +50,8 @@ export interface Dealer {
   credit_limit?: number;
   outstanding_balance?: number;
   photo_url?: string | null;
+  created_by_rep_id?: string | null;
+  approval_status?: "pending" | "approved" | "rejected";
   qr_token: string;
   is_active: boolean;
   created_at: string;

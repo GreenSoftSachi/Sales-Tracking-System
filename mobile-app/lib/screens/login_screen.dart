@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'home_screen.dart';
@@ -16,8 +17,10 @@ class _LoginScreenState extends State<LoginScreen> {
   final _phoneController = TextEditingController();
   final _codeController = TextEditingController();
   final _pinController = TextEditingController();
+  final LocalAuthentication _localAuth = LocalAuthentication();
 
   bool _rememberMe = true;
+  bool _canUseBiometrics = false;
   bool _loading = false;
   String? _error;
   String? _success;
@@ -33,14 +36,38 @@ class _LoginScreenState extends State<LoginScreen> {
     final remember = prefs.getBool('remember_me') ?? true;
     final savedCode = prefs.getString('saved_etf_code') ?? '';
     final savedPin = prefs.getString('saved_etf_pin') ?? '';
+
+    bool bioAvailable = false;
+    try {
+      bioAvailable = await _localAuth.canCheckBiometrics &&
+          await _localAuth.isDeviceSupported();
+    } catch (_) {}
+
     if (mounted) {
       setState(() {
         _rememberMe = remember;
-        if (remember) {
+        _canUseBiometrics = bioAvailable && savedCode.isNotEmpty;
+        if (savedCode.isNotEmpty) {
           _codeController.text = savedCode;
+        }
+        if (remember && savedPin.isNotEmpty) {
           _pinController.text = savedPin;
         }
       });
+    }
+  }
+
+  Future<void> _biometricLogin() async {
+    try {
+      final didAuth = await _localAuth.authenticate(
+        localizedReason: 'Unlock RouteForce with Fingerprint',
+        options: const AuthenticationOptions(biometricOnly: true),
+      );
+      if (didAuth) {
+        await _submit();
+      }
+    } catch (e) {
+      setState(() => _error = 'Fingerprint failed: $e');
     }
   }
 
@@ -79,7 +106,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final pin = _pinController.text.trim();
 
     if (code.isEmpty) {
-      setState(() => _error = 'Please enter your ETF Number (e.g. 4521)');
+      setState(() => _error = 'Please enter your ETF Number (e.g. 268)');
       return;
     }
 
@@ -107,7 +134,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ? null
               : _phoneController.text.trim(),
           'pin': pin,
-          'is_active': false, // Pending Admin Approval
+          'is_active': false,
         });
 
         setState(() {
@@ -152,14 +179,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('remember_me', _rememberMe);
+      await prefs.setString('saved_etf_code', code);
       if (_rememberMe) {
-        await prefs.setString('saved_etf_code', code);
         await prefs.setString('saved_etf_pin', pin);
         await prefs.setString('rep_id', res['id'] as String);
         await prefs.setString('rep_name', res['full_name'] as String);
         await prefs.setString('rep_code', res['employee_code'] as String);
       } else {
-        await prefs.remove('saved_etf_code');
         await prefs.remove('saved_etf_pin');
       }
 
@@ -202,31 +228,44 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // Logo #4: Force Bolt
                     Container(
-                      padding: const EdgeInsets.all(14),
+                      width: 60,
+                      height: 60,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(14),
+                        color: const Color(0xFF18181B),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                            color: const Color(0xFFF59E0B), width: 2.5),
                       ),
                       child: const Icon(
-                        Icons.qr_code_scanner,
-                        size: 40,
-                        color: Color(0xFF059669),
+                        Icons.bolt,
+                        size: 36,
+                        color: Color(0xFFF59E0B),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     const Text(
-                      'FieldTrack Rep',
+                      'RouteForce',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const Text(
+                      'Techsas International (Pvt) Ltd',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFFD97706),
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     const SizedBox(height: 16),
                     SegmentedButton<bool>(
                       segments: const [
                         ButtonSegment(value: false, label: Text('Sign In')),
-                        ButtonSegment(value: true, label: Text('New Rep Sign Up')),
+                        ButtonSegment(
+                            value: true, label: Text('New Rep Sign Up')),
                       ],
                       selected: {_isSignUp},
                       onSelectionChanged: (v) {
@@ -268,7 +307,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       textCapitalization: TextCapitalization.characters,
                       decoration: InputDecoration(
                         labelText: 'ETF Number *',
-                        hintText: 'e.g. 4521',
+                        hintText: 'e.g. 268',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -328,29 +367,49 @@ class _LoginScreenState extends State<LoginScreen> {
                         style: const TextStyle(color: Colors.red, fontSize: 13),
                       ),
                     ],
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: FilledButton(
-                        onPressed: _loading ? null : _submit,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 48,
+                            child: FilledButton(
+                              onPressed: _loading ? null : _submit,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF0F172A),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              child: _loading
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : Text(_isSignUp ? 'Register Rep' : 'Sign In'),
+                            ),
                           ),
                         ),
-                        child: _loading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
+                        if (!_isSignUp && _canUseBiometrics) ...[
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            height: 48,
+                            child: OutlinedButton(
+                              onPressed: _loading ? null : _biometricLogin,
+                              style: OutlinedButton.styleFrom(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
-                              )
-                            : Text(_isSignUp ? 'Register Rep' : 'Sign In'),
-                      ),
+                              ),
+                              child: const Icon(Icons.fingerprint, size: 28),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ),

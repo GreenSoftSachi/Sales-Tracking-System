@@ -32,10 +32,12 @@ create table if not exists public.dealers (
   address text,
   latitude double precision,
   longitude double precision,
-  geofence_radius_m integer not null default 25,
+  geofence_radius_m integer not null default 20,
   credit_limit numeric not null default 0,
   outstanding_balance numeric not null default 0,
   photo_url text,
+  created_by_rep_id uuid references public.reps(id) on delete set null,
+  approval_status text not null default 'approved' check (approval_status in ('pending', 'approved', 'rejected')),
   qr_token text unique not null default encode(gen_random_bytes(12), 'hex'),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
@@ -82,6 +84,7 @@ create table if not exists public.dashboard_users (
   password text not null,
   full_name text not null,
   role text not null default 'viewer' check (role in ('admin', 'manager', 'viewer')),
+  permissions jsonb not null default '["live_map","dealers","beats","orders","expenses","reps","reports"]'::jsonb,
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
@@ -190,6 +193,31 @@ alter table public.reps add column if not exists monthly_sales_target numeric no
 alter table public.dealers add column if not exists credit_limit numeric not null default 0;
 alter table public.dealers add column if not exists outstanding_balance numeric not null default 0;
 alter table public.dealers add column if not exists photo_url text;
+alter table public.dealers add column if not exists created_by_rep_id uuid references public.reps(id) on delete set null;
+alter table public.dealers add column if not exists approval_status text not null default 'approved';
+
+alter table public.dashboard_users add column if not exists permissions jsonb not null default '["live_map","dealers","beats","orders","expenses","reps","reports"]'::jsonb;
+
+-- Sequential DLR-0001, DLR-0002... generator
+create or replace function public.next_dealer_code()
+returns text
+language plpgsql
+security definer
+as $$
+declare
+  v_max integer := 0;
+begin
+  select coalesce(max(
+    case
+      when dealer_code ~ '^DLR-[0-9]+$' then substring(dealer_code from 5)::integer
+      else 0
+    end
+  ), 0) into v_max
+  from public.dealers;
+
+  return 'DLR-' || lpad((v_max + 1)::text, 4, '0');
+end;
+$$;
 
 alter table public.scans add column if not exists photo_url text;
 alter table public.rep_locations add column if not exists battery_pct integer;

@@ -15,8 +15,19 @@ import {
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import type { DashboardUser, Rep } from "@/lib/types";
 
+const PERMISSION_OPTIONS = [
+  { key: "live_map", label: "Live Map" },
+  { key: "dealers", label: "Dealers & QR" },
+  { key: "beats", label: "Beat Plans" },
+  { key: "orders", label: "Orders & Accounts" },
+  { key: "expenses", label: "Expenses & Leaves" },
+  { key: "reps", label: "Sales Reps (Read)" },
+  { key: "reports", label: "Reports & Att." },
+];
+
 export default function RepsPage() {
   const [reps, setReps] = useState<Rep[]>([]);
+  const [startTimes, setStartTimes] = useState<Record<string, string>>({});
   const [dashUsers, setDashUsers] = useState<DashboardUser[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -38,6 +49,7 @@ export default function RepsPage() {
     full_name: "",
     password: "",
     role: "viewer" as "admin" | "manager" | "viewer",
+    permissions: ["live_map", "reports"] as string[],
   });
 
   const loadAll = useCallback(async () => {
@@ -46,17 +58,36 @@ export default function RepsPage() {
 
     if (!isSupabaseConfigured) return;
 
-    const repsRes = await supabase
-      .from("reps")
-      .select("*")
-      .order("pin_reset_requested", { ascending: false })
-      .order("created_at", { ascending: false });
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const [repsRes, attRes] = await Promise.all([
+      supabase
+        .from("reps")
+        .select("*")
+        .order("pin_reset_requested", { ascending: false })
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("attendance")
+        .select("rep_id, recorded_at")
+        .eq("action", "start_day")
+        .gte("recorded_at", `${todayStr}T00:00:00.000Z`)
+        .order("recorded_at", { ascending: true }),
+    ]);
 
     if (repsRes.error) {
       setErrorMsg(repsRes.error.message);
     } else if (repsRes.data) {
       setErrorMsg("");
       setReps(repsRes.data as Rep[]);
+    }
+
+    if (attRes.data) {
+      const map: Record<string, string> = {};
+      attRes.data.forEach((a) => {
+        if (!map[a.rep_id]) {
+          map[a.rep_id] = new Date(a.recorded_at).toLocaleTimeString();
+        }
+      });
+      setStartTimes(map);
     }
 
     if (role === "admin") {
@@ -110,7 +141,11 @@ export default function RepsPage() {
   };
 
   const handleDeleteRep = async (rep: Rep) => {
-    if (!window.confirm(`Delete rep "${rep.full_name}" (ETF: ${rep.employee_code})?`)) {
+    if (
+      !window.confirm(
+        `Delete rep "${rep.full_name}" (ETF: ${rep.employee_code})?`
+      )
+    ) {
       return;
     }
     const { error } = await supabase.from("reps").delete().eq("id", rep.id);
@@ -161,6 +196,15 @@ export default function RepsPage() {
     loadAll();
   };
 
+  const togglePermission = (key: string) => {
+    setUserForm((prev) => ({
+      ...prev,
+      permissions: prev.permissions.includes(key)
+        ? prev.permissions.filter((p) => p !== key)
+        : [...prev.permissions, key],
+    }));
+  };
+
   const handleAddDashUser = async (e: React.FormEvent) => {
     e.preventDefault();
     const { error } = await supabase.from("dashboard_users").insert({
@@ -168,13 +212,20 @@ export default function RepsPage() {
       full_name: userForm.full_name.trim(),
       password: userForm.password,
       role: userForm.role,
+      permissions: userForm.permissions,
       is_active: true,
     });
     if (error) {
       alert("Error adding dashboard user: " + error.message);
       return;
     }
-    setUserForm({ username: "", full_name: "", password: "", role: "viewer" });
+    setUserForm({
+      username: "",
+      full_name: "",
+      password: "",
+      role: "viewer",
+      permissions: ["live_map", "reports"],
+    });
     setShowUserForm(false);
     loadAll();
   };
@@ -195,8 +246,7 @@ export default function RepsPage() {
           <div>
             <h2 className="text-2xl font-bold text-slate-900">Sales Reps</h2>
             <p className="text-sm text-slate-500">
-              Approve new ETF registrations, view/reset PINs (Admin only), and
-              manage active status
+              Start-day times, ETF approvals, and Admin PIN management
             </p>
           </div>
 
@@ -290,7 +340,7 @@ export default function RepsPage() {
                 <tr>
                   <th className="px-4 py-3">ETF No</th>
                   <th className="px-4 py-3">Full Name</th>
-                  <th className="px-4 py-3">Phone</th>
+                  <th className="px-4 py-3">Start Day Today</th>
                   {isAdmin && <th className="px-4 py-3">PIN (Admin Only)</th>}
                   <th className="px-4 py-3">Status</th>
                   {isAdmin && <th className="px-4 py-3">Actions</th>}
@@ -315,6 +365,9 @@ export default function RepsPage() {
                         <div className="font-medium text-slate-900">
                           {r.full_name}
                         </div>
+                        <div className="text-xs text-slate-500">
+                          {r.phone ?? "-"}
+                        </div>
                         {r.pin_reset_requested && (
                           <div className="flex items-center gap-2 mt-0.5">
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
@@ -325,7 +378,6 @@ export default function RepsPage() {
                               <button
                                 onClick={() => handleIgnorePinReset(r)}
                                 className="px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 text-[10px] font-semibold transition"
-                                title="Dismiss only this rep's PIN reset notification"
                               >
                                 Ignore
                               </button>
@@ -333,8 +385,14 @@ export default function RepsPage() {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {r.phone ?? "-"}
+                      <td className="px-4 py-3 text-xs font-medium">
+                        {startTimes[r.id] ? (
+                          <span className="text-emerald-700">
+                            {startTimes[r.id]}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Not started</span>
+                        )}
                       </td>
                       {isAdmin && (
                         <td className="px-4 py-3">
@@ -355,7 +413,6 @@ export default function RepsPage() {
                                   }))
                                 }
                                 className="text-slate-500 hover:text-slate-900"
-                                title={showPin ? "Hide PIN" : "Show PIN"}
                               >
                                 {showPin ? (
                                   <EyeOff className="w-3.5 h-3.5" />
@@ -423,18 +480,18 @@ export default function RepsPage() {
         </div>
       </div>
 
-      {/* Admin-Only: Dashboard Sub-Users Management */}
+      {/* Admin-Only: Dashboard Users with Granular Module Checkboxes */}
       {isAdmin && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                 <Shield className="w-5 h-5 text-indigo-600" />
-                Dashboard Users (Admin & Sub-Users)
+                Dashboard Users & Custom Access
               </h3>
               <p className="text-xs text-slate-500">
-                Create Supervisor / Viewer accounts — only <strong>Admin</strong>{" "}
-                users can view/reset Rep PINs or manage users.
+                Choose exact modules each user can access (e.g., Accounts sees
+                Orders/Expenses only; HR sees Reports/Attendance only).
               </p>
             </div>
             <button
@@ -449,56 +506,84 @@ export default function RepsPage() {
           {showUserForm && (
             <form
               onSubmit={handleAddDashUser}
-              className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
+              className="bg-white p-4 rounded-xl border border-slate-200 space-y-3"
             >
-              <input
-                required
-                placeholder="Username (e.g. manager1)"
-                value={userForm.username}
-                onChange={(e) =>
-                  setUserForm({ ...userForm, username: e.target.value })
-                }
-                className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
-              />
-              <input
-                required
-                placeholder="Full Name"
-                value={userForm.full_name}
-                onChange={(e) =>
-                  setUserForm({ ...userForm, full_name: e.target.value })
-                }
-                className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
-              />
-              <input
-                required
-                type="password"
-                placeholder="Password"
-                value={userForm.password}
-                onChange={(e) =>
-                  setUserForm({ ...userForm, password: e.target.value })
-                }
-                className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
-              />
-              <select
-                value={userForm.role}
-                onChange={(e) =>
-                  setUserForm({
-                    ...userForm,
-                    role: e.target.value as "admin" | "manager" | "viewer",
-                  })
-                }
-                className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"
-              >
-                <option value="viewer">Supervisor / Viewer</option>
-                <option value="manager">Area Manager</option>
-                <option value="admin">Admin (Full Access)</option>
-              </select>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium"
-              >
-                Create User
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <input
+                  required
+                  placeholder="Username (e.g. accounts1)"
+                  value={userForm.username}
+                  onChange={(e) =>
+                    setUserForm({ ...userForm, username: e.target.value })
+                  }
+                  className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
+                />
+                <input
+                  required
+                  placeholder="Full Name"
+                  value={userForm.full_name}
+                  onChange={(e) =>
+                    setUserForm({ ...userForm, full_name: e.target.value })
+                  }
+                  className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
+                />
+                <input
+                  required
+                  type="password"
+                  placeholder="Password"
+                  value={userForm.password}
+                  onChange={(e) =>
+                    setUserForm({ ...userForm, password: e.target.value })
+                  }
+                  className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
+                />
+                <select
+                  value={userForm.role}
+                  onChange={(e) =>
+                    setUserForm({
+                      ...userForm,
+                      role: e.target.value as "admin" | "manager" | "viewer",
+                    })
+                  }
+                  className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"
+                >
+                  <option value="viewer">Custom / Accountant / HR</option>
+                  <option value="manager">Area Manager</option>
+                  <option value="admin">Admin (Full Access)</option>
+                </select>
+              </div>
+
+              {userForm.role !== "admin" && (
+                <div className="pt-2 border-t border-slate-100">
+                  <p className="text-xs font-semibold text-slate-700 mb-2">
+                    Select Allowed Modules for this User:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {PERMISSION_OPTIONS.map((opt) => (
+                      <label
+                        key={opt.key}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={userForm.permissions.includes(opt.key)}
+                          onChange={() => togglePermission(opt.key)}
+                        />
+                        {opt.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium"
+                >
+                  Create User
+                </button>
+              </div>
             </form>
           )}
 
@@ -508,7 +593,7 @@ export default function RepsPage() {
                 <tr>
                   <th className="px-4 py-3">Username</th>
                   <th className="px-4 py-3">Full Name</th>
-                  <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">Role & Permissions</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Action</th>
                 </tr>
@@ -520,8 +605,13 @@ export default function RepsPage() {
                       {u.username}
                     </td>
                     <td className="px-4 py-3">{u.full_name}</td>
-                    <td className="px-4 py-3 uppercase text-xs font-semibold">
-                      {u.role}
+                    <td className="px-4 py-3 text-xs">
+                      <span className="uppercase font-semibold">{u.role}</span>
+                      {u.role !== "admin" && Array.isArray(u.permissions) && (
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {u.permissions.join(", ")}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       {u.is_active ? "Active" : "Disabled"}
@@ -542,8 +632,7 @@ export default function RepsPage() {
                       colSpan={5}
                       className="px-4 py-6 text-center text-xs text-slate-500"
                     >
-                      No extra dashboard users created yet. (Master Admin login
-                      is always active.)
+                      No extra dashboard users created yet.
                     </td>
                   </tr>
                 )}

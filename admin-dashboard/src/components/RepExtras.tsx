@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Camera } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import type { BeatPlan, Dealer, Product, Rep } from "@/lib/types";
 
@@ -12,33 +13,33 @@ interface RepExtrasProps {
 
 export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
   const [beats, setBeats] = useState<BeatPlan[]>([]);
-  const [dealers, setDealers] = useState<Dealer[]>([]);
+  const [allDealers, setAllDealers] = useState<Dealer[]>([]);
+  const [myDealers, setMyDealers] = useState<Dealer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [myVisitsToday, setMyVisitsToday] = useState(0);
   const [myOrdersTotal, setMyOrdersTotal] = useState(0);
 
-  // Order state
+  // Order & Collection state
   const [orderDealerId, setOrderDealerId] = useState("");
   const [cart, setCart] = useState<Record<string, number>>({});
-
-  // Collection state
   const [colDealerId, setColDealerId] = useState("");
   const [colAmount, setColAmount] = useState("");
   const [colMethod, setColMethod] = useState<"cash" | "cheque" | "credit">("cash");
   const [colRef, setColRef] = useState("");
 
   // New Outlet state
-  const [shopCode, setShopCode] = useState("");
   const [shopName, setShopName] = useState("");
   const [shopPhone, setShopPhone] = useState("");
   const [shopAddr, setShopAddr] = useState("");
 
-  // Expense state
+  // Expense state (Other reason + Mandatory bill photo)
   const [expCat, setExpCat] = useState("petrol");
+  const [expOtherReason, setExpOtherReason] = useState("");
   const [expAmt, setExpAmt] = useState("");
   const [expDesc, setExpDesc] = useState("");
+  const [expPhotoDataUrl, setExpPhotoDataUrl] = useState<string | null>(null);
 
-  // Leave state
+  // Leave state + WhatsApp
   const [leaveDate, setLeaveDate] = useState(() =>
     new Date().toISOString().slice(0, 10)
   );
@@ -49,24 +50,37 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
     const [bRes, dRes, pRes, sRes, oRes] = await Promise.all([
       supabase
         .from("beat_plans")
-        .select("*, dealers(id, dealer_code, shop_name, address)")
+        .select("*, dealers(id, dealer_code, shop_name, address, latitude, longitude)")
         .eq("rep_id", rep.id)
         .eq("plan_date", today)
         .order("stop_order"),
-      supabase.from("dealers").select("*").eq("is_active", true).order("shop_name"),
+      supabase
+        .from("dealers")
+        .select("*")
+        .eq("is_active", true)
+        .order("shop_name"),
       supabase.from("products").select("*").eq("is_active", true).order("name"),
       supabase
         .from("scans")
         .select("id")
         .eq("rep_id", rep.id)
         .gte("scanned_at", `${today}T00:00:00.000Z`),
-      supabase
-        .from("orders")
-        .select("total_amount")
-        .eq("rep_id", rep.id),
+      supabase.from("orders").select("total_amount").eq("rep_id", rep.id),
     ]);
-    if (bRes.data) setBeats(bRes.data as BeatPlan[]);
-    if (dRes.data) setDealers(dRes.data as Dealer[]);
+
+    const beatRows = (bRes.data ?? []) as BeatPlan[];
+    const dealersList = (dRes.data ?? []) as Dealer[];
+
+    setBeats(beatRows);
+    setAllDealers(dealersList);
+
+    // Filter Rep's OWN shops only (assigned in beats OR created by this rep)
+    const beatDealerIds = new Set(beatRows.map((b) => b.dealer_id));
+    const own = dealersList.filter(
+      (d) => beatDealerIds.has(d.id) || d.created_by_rep_id === rep.id
+    );
+    setMyDealers(own);
+
     if (pRes.data) setProducts(pRes.data as Product[]);
     if (sRes.data) setMyVisitsToday(sRes.data.length);
     if (oRes.data) {
@@ -118,9 +132,9 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
       return;
     }
 
-    await supabase.from("order_items").insert(
-      items.map((i) => ({ ...i, order_id: order.id }))
-    );
+    await supabase
+      .from("order_items")
+      .insert(items.map((i) => ({ ...i, order_id: order.id })));
 
     setCart({});
     onMessage(true, `Order ${orderNo} Placed!`, `Total: Rs. ${total.toLocaleString()}`);
@@ -146,41 +160,106 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
     onMessage(true, "Payment Recorded!", `Rs. ${colAmount} (${colMethod.toUpperCase()})`);
   };
 
+  // New Outlet with Duplicate Shop Name check + Auto DLR-0001 + Pending Approval
   const submitNewOutlet = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanName = shopName.trim();
+    if (!cleanName) return;
+
+    const { data: dup } = await supabase
+      .from("dealers")
+      .select("id, shop_name")
+      .ilike("shop_name", cleanName)
+      .maybeSingle();
+
+    if (dup) {
+      onMessage(
+        false,
+        "Duplicate Shop Name!",
+        `"${dup.shop_name}" already exists in the system.`
+      );
+      return;
+    }
+
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
+        const { data: nextCode } = await supabase.rpc("next_dealer_code");
+        const dealerCode =
+          (nextCode as string) || `DLR-${Date.now().toString().slice(-4)}`;
+
         const { error } = await supabase.from("dealers").insert({
-          dealer_code: shopCode.trim().toUpperCase(),
-          shop_name: shopName.trim(),
+          dealer_code: dealerCode,
+          shop_name: cleanName,
           phone: shopPhone.trim() || null,
           address: shopAddr.trim() || null,
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
-          geofence_radius_m: 25,
+          geofence_radius_m: 20,
+          created_by_rep_id: rep.id,
+          approval_status: "pending",
+          is_active: false, // Pending Admin Approval!
         });
         if (error) {
           onMessage(false, "Outlet Error", error.message);
           return;
         }
-        setShopCode("");
         setShopName("");
         setShopPhone("");
         setShopAddr("");
-        onMessage(true, "New Outlet Registered!", "Saved with your current GPS location.");
+        onMessage(
+          true,
+          `Submitted (${dealerCode}) — Pending Approval`,
+          "Saved with current GPS. Admin will approve it shortly."
+        );
         loadData();
       },
       () => onMessage(false, "GPS Needed", "Turn ON GPS to register a new outlet.")
     );
   };
 
+  const handleBillPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 500 / img.width);
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        setExpPhotoDataUrl(canvas.toDataURL("image/jpeg", 0.6));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const submitExpense = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (expCat === "other" && !expOtherReason.trim()) {
+      onMessage(false, "Reason Required", "Please enter the reason for 'Other' expense.");
+      return;
+    }
+    if (!expPhotoDataUrl) {
+      onMessage(false, "Bill Photo Required", "Please upload/capture the bill photo first.");
+      return;
+    }
+
+    const finalDesc =
+      expCat === "other"
+        ? `Other: ${expOtherReason.trim()}${expDesc.trim() ? " | " + expDesc.trim() : ""}`
+        : expDesc.trim() || null;
+
     const { error } = await supabase.from("expenses").insert({
       rep_id: rep.id,
       category: expCat,
       amount: parseFloat(expAmt) || 0,
-      description: expDesc.trim() || null,
+      description: finalDesc,
+      receipt_photo_url: expPhotoDataUrl,
     });
     if (error) {
       onMessage(false, "Expense Error", error.message);
@@ -188,9 +267,12 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
     }
     setExpAmt("");
     setExpDesc("");
-    onMessage(true, "Expense Submitted!", "Pending Admin approval.");
+    setExpOtherReason("");
+    setExpPhotoDataUrl(null);
+    onMessage(true, "Expense Submitted!", "Bill photo attached. Pending Admin approval.");
   };
 
+  // Leave Request -> DB + WhatsApp to Manager/Boss
   const submitLeave = async (e: React.FormEvent) => {
     e.preventDefault();
     const { error } = await supabase.from("leaves").insert({
@@ -202,8 +284,14 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
       onMessage(false, "Leave Error", error.message);
       return;
     }
+
+    const waText = encodeURIComponent(
+      `RouteForce Leave Request\nRep: ${rep.full_name} (ETF: ${rep.employee_code})\nDate: ${leaveDate}\nReason: ${leaveReason.trim() || "-"}`
+    );
+    window.open(`https://wa.me/?text=${waText}`, "_blank");
+
     setLeaveReason("");
-    onMessage(true, "Leave Requested!", `For ${leaveDate} — pending approval.`);
+    onMessage(true, "Leave Requested!", `For ${leaveDate} — WhatsApp opened for Manager/Boss.`);
   };
 
   if (mode === "beats") {
@@ -251,7 +339,7 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
             className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
           >
             <option value="">Select Shop</option>
-            {dealers.map((d) => (
+            {allDealers.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.shop_name}
               </option>
@@ -288,21 +376,28 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
           </button>
         </div>
 
+        {/* Record Payment: ONLY THIS REP'S SHOPS! */}
         <form
           onSubmit={submitCollection}
           className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5"
         >
-          <h3 className="font-bold text-sm text-slate-900">Record Payment / Collection</h3>
+          <h3 className="font-bold text-sm text-slate-900">
+            Record Payment (My Shops Only)
+          </h3>
           <select
             required
             value={colDealerId}
             onChange={(e) => setColDealerId(e.target.value)}
             className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
           >
-            <option value="">Select Shop</option>
-            {dealers.map((d) => (
+            <option value="">
+              {myDealers.length === 0
+                ? "No shops assigned/registered to you yet"
+                : "Select Your Shop"}
+            </option>
+            {myDealers.map((d) => (
               <option key={d.id} value={d.id}>
-                {d.shop_name}
+                {d.shop_name} ({d.dealer_code})
               </option>
             ))}
           </select>
@@ -318,7 +413,9 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
             />
             <select
               value={colMethod}
-              onChange={(e) => setColMethod(e.target.value as "cash" | "cheque" | "credit")}
+              onChange={(e) =>
+                setColMethod(e.target.value as "cash" | "cheque" | "credit")
+              }
               className="px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
             >
               <option value="cash">Cash</option>
@@ -359,28 +456,21 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
         </div>
       </div>
 
-      {/* Register New Outlet */}
+      {/* Register New Outlet (Auto DLR-0001 + Duplicate Check) */}
       <form
         onSubmit={submitNewOutlet}
         className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5"
       >
-        <h3 className="font-bold text-sm text-slate-900">Register New Outlet (GPS)</h3>
-        <div className="grid grid-cols-2 gap-2">
-          <input
-            required
-            placeholder="Code (e.g. DLR-099)"
-            value={shopCode}
-            onChange={(e) => setShopCode(e.target.value)}
-            className="px-3 py-2 border border-slate-200 rounded-xl text-xs"
-          />
-          <input
-            required
-            placeholder="Shop Name"
-            value={shopName}
-            onChange={(e) => setShopName(e.target.value)}
-            className="px-3 py-2 border border-slate-200 rounded-xl text-xs"
-          />
-        </div>
+        <h3 className="font-bold text-sm text-slate-900">
+          Register New Dealer (Auto DLR-0001)
+        </h3>
+        <input
+          required
+          placeholder="Shop Name * (checked for duplicates)"
+          value={shopName}
+          onChange={(e) => setShopName(e.target.value)}
+          className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
+        />
         <input
           placeholder="Phone"
           value={shopPhone}
@@ -393,12 +483,15 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
           onChange={(e) => setShopAddr(e.target.value)}
           className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
         />
-        <button type="submit" className="w-full py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold">
-          Save Outlet at Current GPS
+        <button
+          type="submit"
+          className="w-full py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold"
+        >
+          Save New Dealer at Current GPS
         </button>
       </form>
 
-      {/* Expense Claim */}
+      {/* Expense Claim (Other Reason + Mandatory Bill Photo) */}
       <form
         onSubmit={submitExpense}
         className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5"
@@ -417,29 +510,54 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
           <input
             required
             type="number"
-            placeholder="Amount (Rs.)"
+            placeholder="Amount (Rs.) *"
             value={expAmt}
             onChange={(e) => setExpAmt(e.target.value)}
             className="px-3 py-2 border border-slate-200 rounded-xl text-xs"
           />
         </div>
+        {expCat === "other" && (
+          <input
+            required
+            placeholder="Enter reason for 'Other' expense *"
+            value={expOtherReason}
+            onChange={(e) => setExpOtherReason(e.target.value)}
+            className="w-full px-3 py-2 border border-amber-300 bg-amber-50 rounded-xl text-xs"
+          />
+        )}
         <input
-          placeholder="Bill description"
+          placeholder="Optional notes"
           value={expDesc}
           onChange={(e) => setExpDesc(e.target.value)}
           className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
         />
-        <button type="submit" className="w-full py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold">
-          Submit Claim
+        <label className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
+          <Camera className="w-4 h-4 text-amber-600" />
+          {expPhotoDataUrl ? "Bill Photo Attached ✅ (Tap to change)" : "Upload / Capture Bill Photo *"}
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleBillPhoto}
+            className="hidden"
+          />
+        </label>
+        <button
+          type="submit"
+          className="w-full py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold"
+        >
+          Submit Expense Claim
         </button>
       </form>
 
-      {/* Leave Request */}
+      {/* Leave Request (Opens WhatsApp for Manager/Boss) */}
       <form
         onSubmit={submitLeave}
         className="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5"
       >
-        <h3 className="font-bold text-sm text-slate-900">Request Leave</h3>
+        <h3 className="font-bold text-sm text-slate-900">
+          Request Leave (Sends WhatsApp to Manager)
+        </h3>
         <input
           type="date"
           required
@@ -448,13 +566,17 @@ export function RepExtras({ rep, mode, onMessage }: RepExtrasProps) {
           className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
         />
         <input
-          placeholder="Reason"
+          required
+          placeholder="Reason *"
           value={leaveReason}
           onChange={(e) => setLeaveReason(e.target.value)}
           className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
         />
-        <button type="submit" className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">
-          Request Leave
+        <button
+          type="submit"
+          className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+        >
+          Submit Leave & Open WhatsApp
         </button>
       </form>
     </div>

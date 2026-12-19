@@ -27,6 +27,8 @@ jobs:
         working-directory: mobile-app
         run: |
           flutter create . --platforms=android
+          # Switch MainActivity to FlutterFragmentActivity for local_auth fingerprint support
+          find android/app/src -name "MainActivity.kt" -exec sed -i 's/io.flutter.embedding.android.FlutterActivity/io.flutter.embedding.android.FlutterFragmentActivity/g; s/: FlutterActivity()/: FlutterFragmentActivity()/g' {} +
           # Ensure Kotlin plugin is up-to-date for latest geolocator & mobile_scanner
           if [ -f android/settings.gradle ]; then
             sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "2.1.0"/g' android/settings.gradle
