@@ -23,6 +23,9 @@ export default function OrdersPage() {
   const [reps, setReps] = useState<Rep[]>([]);
   const [dealers, setDealers] = useState<Dealer[]>([]);
   const [beats, setBeats] = useState<BeatPlan[]>([]);
+  const [scannedDealerIdsByRep, setScannedDealerIdsByRep] = useState<
+    Record<string, string[]>
+  >({});
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [repFilter, setRepFilter] = useState("");
@@ -42,7 +45,7 @@ export default function OrdersPage() {
     setIsAdmin(role === "admin");
     if (!isSupabaseConfigured) return;
 
-    const [oRes, cRes, pRes, rRes, dRes, bRes] = await Promise.all([
+    const [oRes, cRes, pRes, rRes, dRes, bRes, sRes] = await Promise.all([
       supabase
         .from("orders")
         .select("*, reps(id, full_name, employee_code), dealers(id, dealer_code, shop_name)")
@@ -57,6 +60,7 @@ export default function OrdersPage() {
       supabase.from("reps").select("*").order("full_name"),
       supabase.from("dealers").select("*").order("shop_name"),
       supabase.from("beat_plans").select("rep_id, dealer_id"),
+      supabase.from("scans").select("rep_id, dealer_id").limit(500),
     ]);
 
     if (oRes.data) setOrders(oRes.data as Order[]);
@@ -65,6 +69,18 @@ export default function OrdersPage() {
     if (rRes.data) setReps(rRes.data as Rep[]);
     if (dRes.data) setDealers(dRes.data as Dealer[]);
     if (bRes.data) setBeats(bRes.data as BeatPlan[]);
+    if (sRes.data) {
+      const map: Record<string, Set<string>> = {};
+      sRes.data.forEach((row) => {
+        if (!map[row.rep_id]) map[row.rep_id] = new Set();
+        map[row.rep_id].add(row.dealer_id);
+      });
+      const out: Record<string, string[]> = {};
+      Object.entries(map).forEach(([k, v]) => {
+        out[k] = Array.from(v);
+      });
+      setScannedDealerIdsByRep(out);
+    }
   }, []);
 
   useEffect(() => {
@@ -139,13 +155,16 @@ export default function OrdersPage() {
     const colIds = new Set(
       collections.filter((c) => c.rep_id === repFilter).map((c) => c.dealer_id)
     );
-    return dealers.filter(
+    const scanIds = new Set(scannedDealerIdsByRep[repFilter] ?? []);
+    const matched = dealers.filter(
       (d) =>
         d.created_by_rep_id === repFilter ||
         beatIds.has(d.id) ||
-        colIds.has(d.id)
+        colIds.has(d.id) ||
+        scanIds.has(d.id)
     );
-  }, [dealers, beats, collections, repFilter]);
+    return matched.length > 0 ? matched : dealers;
+  }, [dealers, beats, collections, scannedDealerIdsByRep, repFilter]);
 
   const totalCash = filteredCollections
     .filter((c) => c.method === "cash")
@@ -183,7 +202,7 @@ export default function OrdersPage() {
       </div>
 
       {/* Tabs */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3">
+      <div className="no-print space-y-3">
         <div className="flex gap-2 bg-slate-100 p-1 rounded-xl w-fit text-xs font-semibold">
           <button
             onClick={() => setTab("orders")}
@@ -212,51 +231,66 @@ export default function OrdersPage() {
         </div>
 
         {tab !== "products" && (
-          <div className="flex flex-wrap gap-2 text-xs">
-            <select
-              value={repFilter}
-              onChange={(e) => {
-                setRepFilter(e.target.value);
-                setDealerFilter("");
-              }}
-              className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-            >
-              <option value="">All Reps</option>
-              {reps.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.full_name}
-                </option>
-              ))}
-            </select>
+          <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap items-end gap-3 text-xs">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                Sales Rep
+              </label>
+              <select
+                value={repFilter}
+                onChange={(e) => {
+                  setRepFilter(e.target.value);
+                  setDealerFilter("");
+                }}
+                className="px-3 py-2 border border-slate-200 rounded-lg bg-white min-w-[160px]"
+              >
+                <option value="">All Reps</option>
+                {reps.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.full_name} ({r.employee_code})
+                  </option>
+                ))}
+              </select>
+            </div>
 
-            <select
-              value={dealerFilter}
-              onChange={(e) => setDealerFilter(e.target.value)}
-              className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-            >
-              <option value="">
-                {repFilter ? "All Rep's Shops" : "All Shops"}
-              </option>
-              {repSpecificDealers.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.shop_name}
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                Dealer / Shop
+              </label>
+              <select
+                value={dealerFilter}
+                onChange={(e) => setDealerFilter(e.target.value)}
+                className="px-3 py-2 border border-slate-200 rounded-lg bg-white min-w-[180px]"
+              >
+                <option value="">
+                  {repFilter ? "All Rep's Shops" : "All Shops"}
                 </option>
-              ))}
-            </select>
+                {repSpecificDealers.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.shop_name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             {tab === "collections" && (
-              <select
-                value={methodFilter}
-                onChange={(e) => setMethodFilter(e.target.value)}
-                className="px-3 py-1.5 border border-slate-200 rounded-lg bg-white"
-              >
-                <option value="">All Methods</option>
-                <option value="cash">Cash</option>
-                <option value="cheque">Cheque</option>
-                <option value="bank_transfer">Bank Transfer</option>
-                <option value="credit">Credit</option>
-                <option value="pending">Pending Payment</option>
-              </select>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Payment Method
+                </label>
+                <select
+                  value={methodFilter}
+                  onChange={(e) => setMethodFilter(e.target.value)}
+                  className="px-3 py-2 border border-slate-200 rounded-lg bg-white min-w-[150px]"
+                >
+                  <option value="">All Methods</option>
+                  <option value="cash">Cash</option>
+                  <option value="cheque">Cheque</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="credit">Credit</option>
+                  <option value="pending">Pending Payment</option>
+                </select>
+              </div>
             )}
           </div>
         )}
