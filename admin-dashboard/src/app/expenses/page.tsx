@@ -103,7 +103,19 @@ export default function ExpensesPage() {
                         "-"
                       )}
                     </td>
-                    <td className="px-4 py-3 uppercase text-xs font-semibold">{ex.status}</td>
+                    <td className="px-4 py-3 uppercase text-xs font-semibold">
+                      <span
+                        className={`inline-flex px-2.5 py-1 rounded-md border ${
+                          ex.status === "approved"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : ex.status === "rejected"
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : "bg-amber-50 text-amber-700 border-amber-200"
+                        }`}
+                      >
+                        {ex.status}
+                      </span>
+                    </td>
                     {isAdmin && (
                       <td className="px-4 py-3">
                         <div className="flex gap-1.5">
@@ -169,7 +181,19 @@ export default function ExpensesPage() {
                   <td className="px-4 py-3 font-medium">{lv.leave_date}</td>
                   <td className="px-4 py-3">{lv.reps?.full_name ?? "-"}</td>
                   <td className="px-4 py-3 text-xs text-slate-600">{lv.reason ?? "-"}</td>
-                  <td className="px-4 py-3 uppercase text-xs font-semibold">{lv.status}</td>
+                  <td className="px-4 py-3 uppercase text-xs font-semibold">
+                    <span
+                      className={`inline-flex px-2.5 py-1 rounded-md border ${
+                        lv.status === "approved"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : lv.status === "rejected"
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : "bg-amber-50 text-amber-700 border-amber-200"
+                      }`}
+                    >
+                      {lv.status}
+                    </span>
+                  </td>
                   {isAdmin && (
                     <td className="px-4 py-3">
                       <div className="flex gap-1.5">
