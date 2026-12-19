@@ -229,6 +229,11 @@ $$;
 -- ============================================================================
 -- RPC FUNCTION: record_qr_scan
 -- ============================================================================
+drop function if exists public.record_qr_scan(
+  text, uuid, double precision, double precision, double precision,
+  boolean, text, text, text, timestamptz
+);
+
 create or replace function public.record_qr_scan(
   p_qr_token text,
   p_rep_id uuid,
