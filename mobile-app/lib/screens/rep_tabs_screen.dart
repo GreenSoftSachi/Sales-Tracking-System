@@ -6,6 +6,142 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/location_service.dart';
 
+class AddDealerTab extends StatefulWidget {
+  final String repId;
+  const AddDealerTab({super.key, required this.repId});
+
+  @override
+  State<AddDealerTab> createState() => _AddDealerTabState();
+}
+
+class _AddDealerTabState extends State<AddDealerTab> {
+  final _shopNameCtrl = TextEditingController();
+  final _shopPhoneCtrl = TextEditingController();
+  final _shopAddrCtrl = TextEditingController();
+  bool _busy = false;
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _addOutlet() async {
+    final name = _shopNameCtrl.text.trim();
+    if (name.isEmpty) {
+      _toast('Enter shop name.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final dup = await Supabase.instance.client
+          .from('dealers')
+          .select('id, shop_name')
+          .ilike('shop_name', name)
+          .maybeSingle();
+
+      if (dup != null) {
+        _toast('Duplicate shop: "${dup['shop_name']}" already exists!');
+        setState(() => _busy = false);
+        return;
+      }
+
+      final loc = await LocationService.getVerifiedPosition();
+      if (loc.position == null) {
+        _toast(loc.error ?? 'Turn ON GPS to register dealer.');
+        setState(() => _busy = false);
+        return;
+      }
+
+      final nextCode =
+          await Supabase.instance.client.rpc('next_dealer_code') as String;
+
+      await Supabase.instance.client.from('dealers').insert({
+        'dealer_code': nextCode,
+        'shop_name': name,
+        'phone': _shopPhoneCtrl.text.trim().isEmpty
+            ? null
+            : _shopPhoneCtrl.text.trim(),
+        'address': _shopAddrCtrl.text.trim().isEmpty
+            ? null
+            : _shopAddrCtrl.text.trim(),
+        'latitude': loc.position!.latitude,
+        'longitude': loc.position!.longitude,
+        'geofence_radius_m': 20,
+        'created_by_rep_id': widget.repId,
+        'approval_status': 'pending',
+        'is_active': false,
+      });
+      _shopNameCtrl.clear();
+      _shopPhoneCtrl.clear();
+      _shopAddrCtrl.clear();
+      _toast('Submitted $nextCode! Pending Admin approval. ✅');
+    } catch (e) {
+      _toast('Outlet error: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Register New Dealer (Auto DLR-0001)',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _shopNameCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Shop Name * (duplicate checked)',
+                      border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _shopPhoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                      labelText: 'Phone', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _shopAddrCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Address', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _addOutlet,
+                    icon: const Icon(Icons.add_business),
+                    style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669)),
+                    label: const Text('Submit Dealer for Approval'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class BeatsTab extends StatefulWidget {
   final String repId;
   const BeatsTab({super.key, required this.repId});

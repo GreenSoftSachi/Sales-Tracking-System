@@ -33,6 +33,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   String _checkType = 'check_in';
   int _tabIndex = 0;
+  bool _showScanHome = true;
   int _pendingOffline = 0;
   List<Map<String, dynamic>> _recentScans = [];
   List<Map<String, dynamic>> _notices = [];
@@ -601,6 +602,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         actions: [
           IconButton(
+            onPressed: () => setState(() => _showScanHome = true),
+            icon: const Icon(Icons.qr_code_scanner),
+            tooltip: 'QR Scan Home',
+          ),
+          IconButton(
             onPressed: _refreshAll,
             icon: const Icon(Icons.refresh),
           ),
@@ -645,11 +651,13 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
 
           Expanded(
-            child: _tabIndex == 1
+            child: !_showScanHome && _tabIndex == 0
+                ? AddDealerTab(repId: widget.repId)
+                : !_showScanHome && _tabIndex == 1
                 ? BeatsTab(repId: widget.repId)
-                : _tabIndex == 2
+                : !_showScanHome && _tabIndex == 2
                     ? OrdersTab(repId: widget.repId)
-                    : _tabIndex == 3
+                    : !_showScanHome && _tabIndex == 3
                         ? MoreTab(
                             repId: widget.repId,
                             repName: widget.repName,
@@ -896,13 +904,23 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _gpsEnabled ? _openScanner : null,
+        backgroundColor: const Color(0xFF059669),
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.qr_code_scanner),
+        label: const Text('Scan QR'),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        onDestinationSelected: (i) => setState(() {
+          _tabIndex = i;
+          _showScanHome = false;
+        }),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.qr_code_scanner),
-            label: 'Scan',
+            icon: Icon(Icons.add_business),
+            label: 'Add Dealer',
           ),
           NavigationDestination(
             icon: Icon(Icons.store),
