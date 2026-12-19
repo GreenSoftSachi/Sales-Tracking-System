@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   CloudOff,
   LogOut,
@@ -792,23 +793,97 @@ export default function RepMobileWebPage() {
     );
   }
 
+  const handleSelfieUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !rep) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        const size = 160;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+        const { error } = await supabase
+          .from("reps")
+          .update({ avatar_url: dataUrl })
+          .eq("id", rep.id);
+
+        if (error) {
+          setFeedback({
+            ok: false,
+            title: "Selfie Upload Failed",
+            details: error.message,
+          });
+          return;
+        }
+
+        const updated = { ...rep, avatar_url: dataUrl };
+        setRep(updated);
+        localStorage.setItem("fieldtrack_rep", JSON.stringify(updated));
+        setFeedback({
+          ok: true,
+          title: "Selfie Updated!",
+          details: "Your photo will now appear on the Admin Live Map.",
+        });
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   return (
     <div className="max-w-md mx-auto space-y-4 pb-10">
       {/* Header */}
-      <div className="bg-slate-900 text-white p-4 rounded-2xl flex items-center justify-between">
-        <div>
-          <p className="font-bold text-base">{rep.full_name}</p>
-          <div className="flex items-center gap-2 text-xs text-slate-300 mt-0.5">
-            <span>{rep.employee_code}</span>
-            <span>•</span>
-            <span
-              className={`inline-flex items-center gap-1 font-medium ${
-                gpsEnabled ? "text-emerald-400" : "text-rose-400"
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
-              {gpsEnabled ? "GPS ON" : "GPS OFF"}
-            </span>
+      <div className="bg-slate-900 text-white p-4 rounded-2xl flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <label
+            className="relative w-12 h-12 rounded-full bg-slate-700 border-2 border-emerald-400 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer"
+            title="Take / Update Selfie"
+          >
+            {rep.avatar_url ? (
+              <img
+                src={rep.avatar_url}
+                alt={rep.full_name}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <Camera className="w-5 h-5 text-emerald-300" />
+            )}
+            <input
+              type="file"
+              accept="image/*"
+              capture="user"
+              onChange={handleSelfieUpload}
+              className="hidden"
+            />
+          </label>
+          <div className="min-w-0">
+            <p className="font-bold text-base truncate">{rep.full_name}</p>
+            <div className="flex items-center gap-2 text-xs text-slate-300 mt-0.5">
+              <span>ETF: {rep.employee_code}</span>
+              <span>•</span>
+              <span
+                className={`inline-flex items-center gap-1 font-medium ${
+                  gpsEnabled ? "text-emerald-400" : "text-rose-400"
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
+                {gpsEnabled ? "GPS ON" : "GPS OFF"}
+              </span>
+            </div>
           </div>
         </div>
         <button

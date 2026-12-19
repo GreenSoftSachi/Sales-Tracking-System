@@ -204,25 +204,31 @@ export function LiveMap({
         const repName = loc.reps?.full_name ?? repObj?.full_name ?? "Rep";
         const color = repColorMap[loc.rep_id] ?? "#059669";
         const initials = getInitials(repName);
+        const avatarUrl = repObj?.avatar_url;
         const isMock = loc.is_mock_location;
+
+        const innerAvatar = avatarUrl
+          ? `<img src="${avatarUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:9999px;" />`
+          : initials;
 
         const avatarIcon = L.divIcon({
           className: "rep-avatar-icon",
           html: `<div style="position:relative;display:flex;flex-direction:column;align-items:center;">
             <div style="
-              width: 34px;
-              height: 34px;
+              width: 38px;
+              height: 38px;
               border-radius: 9999px;
               background: ${isMock ? "#dc2626" : color};
               color: #ffffff;
-              border: 3px solid #ffffff;
+              border: 3px solid ${isMock ? "#dc2626" : "#ffffff"};
+              overflow: hidden;
               font-weight: 800;
               font-size: 12px;
               display: flex;
               align-items: center;
               justify-content: center;
               box-shadow: 0 3px 10px rgba(0,0,0,0.35);
-            ">${initials}</div>
+            ">${innerAvatar}</div>
             <div style="
               margin-top: 2px;
               background: #0f172a;

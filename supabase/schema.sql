@@ -17,6 +17,7 @@ create table if not exists public.reps (
   pin text,
   pin_reset_requested boolean not null default false,
   pin_reset_requested_at timestamptz,
+  avatar_url text,
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
@@ -294,6 +295,7 @@ alter publication supabase_realtime add table public.rep_locations;
 alter table public.reps add column if not exists pin text;
 alter table public.reps add column if not exists pin_reset_requested boolean not null default false;
 alter table public.reps add column if not exists pin_reset_requested_at timestamptz;
+alter table public.reps add column if not exists avatar_url text;
 
 -- 5. DASHBOARD USERS TABLE (Admin & Sub-Users / Supervisors)
 create table if not exists public.dashboard_users (

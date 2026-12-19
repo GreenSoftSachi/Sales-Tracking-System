@@ -8,6 +8,7 @@ export interface Rep {
   pin?: string | null;
   pin_reset_requested?: boolean;
   pin_reset_requested_at?: string | null;
+  avatar_url?: string | null;
   is_active: boolean;
   created_at: string;
 }

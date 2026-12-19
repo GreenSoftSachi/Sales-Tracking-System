@@ -385,12 +385,21 @@ export default function LiveMonitorPage() {
                     onChange={() => toggleRep(rep.id)}
                     className="rounded border-slate-300"
                   />
-                  <div
-                    className="w-9 h-9 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm"
-                    style={{ backgroundColor: color }}
-                  >
-                    {getInitials(rep.full_name)}
-                  </div>
+                  {rep.avatar_url ? (
+                    <img
+                      src={rep.avatar_url}
+                      alt={rep.full_name}
+                      className="w-9 h-9 rounded-full object-cover shrink-0 border-2 shadow-sm"
+                      style={{ borderColor: color }}
+                    />
+                  ) : (
+                    <div
+                      className="w-9 h-9 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm"
+                      style={{ backgroundColor: color }}
+                    >
+                      {getInitials(rep.full_name)}
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
                       <p className="text-xs font-bold text-slate-900 truncate">

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -33,6 +35,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _loadingScans = true;
 
   bool _gpsEnabled = true;
+  String? _avatarUrl;
   Map<String, dynamic>? _activeVisit;
   double? _liveDistanceM;
 
@@ -55,6 +58,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _initGpsMonitor() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedAvatar = prefs.getString('rep_avatar_url');
+    if (mounted && savedAvatar != null) {
+      setState(() => _avatarUrl = savedAvatar);
+    }
+
     final enabled = await Geolocator.isLocationServiceEnabled();
     if (mounted) setState(() => _gpsEnabled = enabled);
 
@@ -245,6 +254,45 @@ class _HomeScreenState extends State<HomeScreen> {
     _refreshAll();
   }
 
+  Future<void> _takeSelfie() async {
+    final picker = ImagePicker();
+    final photo = await picker.pickImage(
+      source: ImageSource.camera,
+      preferredCameraDevice: CameraDevice.front,
+      maxWidth: 200,
+      maxHeight: 200,
+      imageQuality: 55,
+    );
+    if (photo == null) return;
+
+    final bytes = await photo.readAsBytes();
+    final dataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+
+    try {
+      await Supabase.instance.client
+          .from('reps')
+          .update({'avatar_url': dataUrl}).eq('id', widget.repId);
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('rep_avatar_url', dataUrl);
+
+      if (mounted) {
+        setState(() => _avatarUrl = dataUrl);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Selfie updated! It now appears on the Live Map.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to upload selfie: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _logout() async {
     _positionSub?.cancel();
     _gpsServiceSub?.cancel();
@@ -263,15 +311,40 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: Row(
           children: [
-            Text(widget.repName, style: const TextStyle(fontSize: 16)),
-            Text(
-              '${widget.repCode} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
-              style: TextStyle(
-                fontSize: 11,
-                color: _gpsEnabled ? Colors.greenAccent : Colors.redAccent,
+            GestureDetector(
+              onTap: _takeSelfie,
+              child: CircleAvatar(
+                radius: 18,
+                backgroundColor: const Color(0xFF334155),
+                backgroundImage: _avatarUrl != null &&
+                        _avatarUrl!.startsWith('data:image')
+                    ? MemoryImage(base64Decode(_avatarUrl!.split(',').last))
+                    : null,
+                child: _avatarUrl == null
+                    ? const Icon(Icons.camera_alt,
+                        size: 18, color: Colors.greenAccent)
+                    : null,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(widget.repName,
+                      style: const TextStyle(fontSize: 15),
+                      overflow: TextOverflow.ellipsis),
+                  Text(
+                    'ETF: ${widget.repCode} • ${_gpsEnabled ? "GPS ON" : "GPS OFF"}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color:
+                          _gpsEnabled ? Colors.greenAccent : Colors.redAccent,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
