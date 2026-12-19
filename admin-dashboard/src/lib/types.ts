@@ -5,6 +5,19 @@ export interface Rep {
   full_name: string;
   phone: string | null;
   email: string | null;
+  pin?: string | null;
+  pin_reset_requested?: boolean;
+  pin_reset_requested_at?: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface DashboardUser {
+  id: string;
+  username: string;
+  password: string;
+  full_name: string;
+  role: "admin" | "viewer";
   is_active: boolean;
   created_at: string;
 }

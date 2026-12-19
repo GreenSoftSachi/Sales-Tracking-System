@@ -15,6 +15,8 @@ create table if not exists public.reps (
   phone text,
   email text,
   pin text,
+  pin_reset_requested boolean not null default false,
+  pin_reset_requested_at timestamptz,
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
@@ -288,8 +290,26 @@ create policy "Allow all access to rep_locations" on public.rep_locations for al
 alter publication supabase_realtime add table public.scans;
 alter publication supabase_realtime add table public.rep_locations;
 
--- Ensure pin column exists if upgrading an existing database
+-- Ensure pin & reset columns exist if upgrading an existing database
 alter table public.reps add column if not exists pin text;
+alter table public.reps add column if not exists pin_reset_requested boolean not null default false;
+alter table public.reps add column if not exists pin_reset_requested_at timestamptz;
+
+-- 5. DASHBOARD USERS TABLE (Admin & Sub-Users / Supervisors)
+create table if not exists public.dashboard_users (
+  id uuid primary key default gen_random_uuid(),
+  username text unique not null,
+  password text not null,
+  full_name text not null,
+  role text not null default 'viewer' check (role in ('admin', 'viewer')),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+alter table public.dashboard_users enable row level security;
+drop policy if exists "Allow all access to dashboard_users" on public.dashboard_users;
+create policy "Allow all access to dashboard_users" on public.dashboard_users for all to anon, authenticated using (true) with check (true);
+grant all on table public.dashboard_users to anon, authenticated;
 
 -- ============================================================================
 -- SAMPLE SEED DATA (Optional - helps you test immediately)

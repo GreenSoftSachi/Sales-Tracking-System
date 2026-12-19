@@ -58,6 +58,7 @@ export default function RepMobileWebPage() {
   const [pinInput, setPinInput] = useState("");
   const [fullNameInput, setFullNameInput] = useState("");
   const [phoneInput, setPhoneInput] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [loginError, setLoginError] = useState("");
   const [signupSuccess, setSignupSuccess] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
@@ -123,6 +124,18 @@ export default function RepMobileWebPage() {
   }, []);
 
   useEffect(() => {
+    const savedRemember = localStorage.getItem("fieldtrack_remember_creds");
+    if (savedRemember) {
+      try {
+        const creds = JSON.parse(savedRemember) as { code: string; pin: string };
+        setEmpCodeInput(creds.code ?? "");
+        setPinInput(creds.pin ?? "");
+        setRememberMe(true);
+      } catch {
+        localStorage.removeItem("fieldtrack_remember_creds");
+      }
+    }
+
     const saved = localStorage.getItem("fieldtrack_rep");
     if (saved) {
       try {
@@ -342,8 +355,41 @@ export default function RepMobileWebPage() {
       return;
     }
 
-    localStorage.setItem("fieldtrack_rep", JSON.stringify(data));
+    if (rememberMe) {
+      localStorage.setItem(
+        "fieldtrack_remember_creds",
+        JSON.stringify({ code, pin })
+      );
+      localStorage.setItem("fieldtrack_rep", JSON.stringify(data));
+    } else {
+      localStorage.removeItem("fieldtrack_remember_creds");
+      localStorage.removeItem("fieldtrack_rep");
+    }
     setRep(data as Rep);
+  };
+
+  const handleForgotPin = async () => {
+    const code = empCodeInput.trim().toUpperCase();
+    if (!code) {
+      setLoginError("Enter your ETF Number first, then tap Forgot PIN.");
+      return;
+    }
+    setLoginError("");
+    setSignupSuccess("");
+    const { error } = await supabase
+      .from("reps")
+      .update({
+        pin_reset_requested: true,
+        pin_reset_requested_at: new Date().toISOString(),
+      })
+      .eq("employee_code", code);
+    if (error) {
+      setLoginError("Could not send request: " + error.message);
+      return;
+    }
+    setSignupSuccess(
+      `PIN reset request sent for ETF ${code}. Ask Admin to check Sales Reps & share your new PIN.`
+    );
   };
 
   const handleLogout = () => {
@@ -699,6 +745,27 @@ export default function RepMobileWebPage() {
               className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm"
             />
           </div>
+
+          {authMode === "signin" && (
+            <div className="flex items-center justify-between text-xs">
+              <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                Remember me
+              </label>
+              <button
+                type="button"
+                onClick={handleForgotPin}
+                className="text-blue-600 font-medium hover:underline"
+              >
+                Forgot PIN?
+              </button>
+            </div>
+          )}
 
           {signupSuccess && (
             <p className="text-xs text-emerald-700 font-medium bg-emerald-50 p-2.5 rounded-lg">

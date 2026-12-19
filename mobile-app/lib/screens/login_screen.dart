@@ -17,9 +17,62 @@ class _LoginScreenState extends State<LoginScreen> {
   final _codeController = TextEditingController();
   final _pinController = TextEditingController();
 
+  bool _rememberMe = true;
   bool _loading = false;
   String? _error;
   String? _success;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedCredentials();
+  }
+
+  Future<void> _loadSavedCredentials() async {
+    final prefs = await SharedPreferences.getInstance();
+    final remember = prefs.getBool('remember_me') ?? true;
+    final savedCode = prefs.getString('saved_etf_code') ?? '';
+    final savedPin = prefs.getString('saved_etf_pin') ?? '';
+    if (mounted) {
+      setState(() {
+        _rememberMe = remember;
+        if (remember) {
+          _codeController.text = savedCode;
+          _pinController.text = savedPin;
+        }
+      });
+    }
+  }
+
+  Future<void> _requestForgotPin() async {
+    final code = _codeController.text.trim().toUpperCase();
+    if (code.isEmpty) {
+      setState(() => _error = 'Enter your ETF Number first, then tap Forgot PIN.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _success = null;
+    });
+    try {
+      await Supabase.instance.client.from('reps').update({
+        'pin_reset_requested': true,
+        'pin_reset_requested_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('employee_code', code);
+
+      setState(() {
+        _loading = false;
+        _success =
+            'PIN reset request sent for ETF $code. Ask Admin to reset or view your PIN.';
+      });
+    } catch (e) {
+      setState(() {
+        _loading = false;
+        _error = 'Could not send request: $e';
+      });
+    }
+  }
 
   Future<void> _submit() async {
     final code = _codeController.text.trim().toUpperCase();
@@ -98,9 +151,17 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('rep_id', res['id'] as String);
-      await prefs.setString('rep_name', res['full_name'] as String);
-      await prefs.setString('rep_code', res['employee_code'] as String);
+      await prefs.setBool('remember_me', _rememberMe);
+      if (_rememberMe) {
+        await prefs.setString('saved_etf_code', code);
+        await prefs.setString('saved_etf_pin', pin);
+        await prefs.setString('rep_id', res['id'] as String);
+        await prefs.setString('rep_name', res['full_name'] as String);
+        await prefs.setString('rep_code', res['employee_code'] as String);
+      } else {
+        await prefs.remove('saved_etf_code');
+        await prefs.remove('saved_etf_pin');
+      }
 
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
@@ -227,6 +288,28 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                     ),
+                    if (!_isSignUp)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Checkbox(
+                                value: _rememberMe,
+                                onChanged: (v) =>
+                                    setState(() => _rememberMe = v ?? true),
+                              ),
+                              const Text('Remember me',
+                                  style: TextStyle(fontSize: 13)),
+                            ],
+                          ),
+                          TextButton(
+                            onPressed: _loading ? null : _requestForgotPin,
+                            child: const Text('Forgot PIN?'),
+                          ),
+                        ],
+                      ),
                     if (_success != null) ...[
                       const SizedBox(height: 12),
                       Text(

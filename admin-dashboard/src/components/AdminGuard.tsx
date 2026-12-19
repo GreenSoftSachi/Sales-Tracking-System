@@ -10,6 +10,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
 
   const [checking, setChecking] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -22,7 +23,16 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
 
     fetch("/api/admin-auth")
       .then((r) => r.json())
-      .then((d) => setAuthenticated(Boolean(d.authenticated)))
+      .then((d) => {
+        setAuthenticated(Boolean(d.authenticated));
+        if (d.authenticated && d.role) {
+          localStorage.setItem("fieldtrack_dashboard_role", d.role);
+          localStorage.setItem(
+            "fieldtrack_dashboard_user",
+            d.fullName ?? d.username ?? "User"
+          );
+        }
+      })
       .catch(() => setAuthenticated(false))
       .finally(() => setChecking(false));
   }, [isRepRoute]);
@@ -34,7 +44,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
   if (checking) {
     return (
       <div className="min-h-screen w-full flex items-center justify-center bg-slate-50 text-sm text-slate-500">
-        Checking admin session...
+        Checking session...
       </div>
     );
   }
@@ -48,14 +58,20 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
       const res = await fetch("/api/admin-auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ username, password }),
       });
 
+      const data = await res.json().catch(() => ({}));
       setSubmitting(false);
-      if (res.ok) {
+      if (res.ok && data.authenticated) {
+        localStorage.setItem("fieldtrack_dashboard_role", data.role ?? "admin");
+        localStorage.setItem(
+          "fieldtrack_dashboard_user",
+          data.fullName ?? data.username ?? "User"
+        );
         setAuthenticated(true);
       } else {
-        setError("Incorrect password. Please try again.");
+        setError(data.error ?? "Incorrect username or password.");
       }
     };
 
@@ -71,17 +87,30 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
             </div>
             <div>
               <h1 className="font-bold text-lg text-slate-900">
-                Admin Dashboard
+                FieldTrack Dashboard
               </h1>
               <p className="text-xs text-slate-500">
-                Enter Admin Password to continue
+                Sign in as Admin or Supervisor
               </p>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
-              Password
+              Username (leave blank for Admin)
+            </label>
+            <input
+              type="text"
+              placeholder="admin"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Password *
             </label>
             <input
               type="password"
@@ -101,7 +130,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
             disabled={submitting}
             className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50"
           >
-            {submitting ? "Verifying..." : "Unlock Dashboard"}
+            {submitting ? "Verifying..." : "Sign In"}
           </button>
         </form>
       </div>

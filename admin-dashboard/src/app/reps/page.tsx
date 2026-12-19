@@ -1,42 +1,87 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, UserCheck, UserX } from "lucide-react";
+import {
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Plus,
+  Shield,
+  UserCheck,
+  UserX,
+} from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { Rep } from "@/lib/types";
+import type { DashboardUser, Rep } from "@/lib/types";
 
 export default function RepsPage() {
   const [reps, setReps] = useState<Rep[]>([]);
+  const [dashUsers, setDashUsers] = useState<DashboardUser[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
+
   const [showForm, setShowForm] = useState(false);
+  const [showUserForm, setShowUserForm] = useState(false);
+  const [visiblePins, setVisiblePins] = useState<Record<string, boolean>>({});
+  const [errorMsg, setErrorMsg] = useState("");
+
   const [form, setForm] = useState({
     employee_code: "",
     full_name: "",
     phone: "",
     email: "",
+    pin: "",
   });
 
-  const loadReps = useCallback(async () => {
+  const [userForm, setUserForm] = useState({
+    username: "",
+    full_name: "",
+    password: "",
+    role: "viewer" as "admin" | "viewer",
+  });
+
+  const loadAll = useCallback(async () => {
+    const role = localStorage.getItem("fieldtrack_dashboard_role") ?? "viewer";
+    setIsAdmin(role === "admin");
+
     if (!isSupabaseConfigured) return;
-    const { data } = await supabase
+
+    const repsRes = await supabase
       .from("reps")
       .select("*")
+      .order("pin_reset_requested", { ascending: false })
       .order("created_at", { ascending: false });
-    if (data) setReps(data as Rep[]);
+
+    if (repsRes.error) {
+      setErrorMsg(repsRes.error.message);
+    } else if (repsRes.data) {
+      setErrorMsg("");
+      setReps(repsRes.data as Rep[]);
+    }
+
+    if (role === "admin") {
+      const usersRes = await supabase
+        .from("dashboard_users")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (usersRes.data) setDashUsers(usersRes.data as DashboardUser[]);
+    }
   }, []);
 
   useEffect(() => {
-    loadReps();
-  }, [loadReps]);
+    loadAll();
+  }, [loadAll]);
 
   const handleAddRep = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSupabaseConfigured) return;
 
     const { error } = await supabase.from("reps").insert({
-      employee_code: form.employee_code.trim(),
+      employee_code: form.employee_code.trim().toUpperCase(),
       full_name: form.full_name.trim(),
       phone: form.phone.trim() || null,
       email: form.email.trim() || null,
+      pin: form.pin.trim() || null,
+      is_active: true,
     });
 
     if (error) {
@@ -44,9 +89,15 @@ export default function RepsPage() {
       return;
     }
 
-    setForm({ employee_code: "", full_name: "", phone: "", email: "" });
+    setForm({
+      employee_code: "",
+      full_name: "",
+      phone: "",
+      email: "",
+      pin: "",
+    });
     setShowForm(false);
-    loadReps();
+    loadAll();
   };
 
   const toggleActive = async (rep: Rep) => {
@@ -54,160 +105,403 @@ export default function RepsPage() {
       .from("reps")
       .update({ is_active: !rep.is_active })
       .eq("id", rep.id);
-    loadReps();
+    loadAll();
+  };
+
+  const handleResetPin = async (rep: Rep) => {
+    const newPin = window.prompt(
+      `Enter new PIN for ${rep.full_name} (ETF: ${rep.employee_code}):`,
+      rep.pin ?? ""
+    );
+    if (newPin === null || !newPin.trim()) return;
+
+    const { error } = await supabase
+      .from("reps")
+      .update({
+        pin: newPin.trim(),
+        pin_reset_requested: false,
+        pin_reset_requested_at: null,
+      })
+      .eq("id", rep.id);
+
+    if (error) {
+      alert("Error updating PIN: " + error.message);
+      return;
+    }
+    setVisiblePins((prev) => ({ ...prev, [rep.id]: true }));
+    loadAll();
+  };
+
+  const handleAddDashUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const { error } = await supabase.from("dashboard_users").insert({
+      username: userForm.username.trim().toLowerCase(),
+      full_name: userForm.full_name.trim(),
+      password: userForm.password,
+      role: userForm.role,
+      is_active: true,
+    });
+    if (error) {
+      alert("Error adding dashboard user: " + error.message);
+      return;
+    }
+    setUserForm({ username: "", full_name: "", password: "", role: "viewer" });
+    setShowUserForm(false);
+    loadAll();
+  };
+
+  const toggleUserActive = async (u: DashboardUser) => {
+    await supabase
+      .from("dashboard_users")
+      .update({ is_active: !u.is_active })
+      .eq("id", u.id);
+    loadAll();
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Sales Reps</h2>
-          <p className="text-sm text-slate-500">
-            Register field sales representatives and manage active status
-          </p>
+    <div className="space-y-8">
+      {/* Sales Reps Section */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900">Sales Reps</h2>
+            <p className="text-sm text-slate-500">
+              Approve new ETF registrations, view/reset PINs (Admin only), and
+              manage active status
+            </p>
+          </div>
+
+          {isAdmin && (
+            <button
+              onClick={() => setShowForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
+            >
+              <Plus className="w-4 h-4" />
+              Add Sales Rep
+            </button>
+          )}
         </div>
 
-        <button
-          onClick={() => setShowForm((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
-        >
-          <Plus className="w-4 h-4" />
-          Add Sales Rep
-        </button>
-      </div>
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+            <strong>Database Error:</strong> {errorMsg}
+          </div>
+        )}
 
-      {showForm && (
-        <form
-          onSubmit={handleAddRep}
-          className="bg-white p-5 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
-        >
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              ETF Number *
-            </label>
-            <input
-              required
-              placeholder="4521"
-              value={form.employee_code}
-              onChange={(e) =>
-                setForm({ ...form, employee_code: e.target.value })
-              }
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Full Name *
-            </label>
-            <input
-              required
-              placeholder="Amal Fernando"
-              value={form.full_name}
-              onChange={(e) => setForm({ ...form, full_name: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Phone
-            </label>
-            <input
-              placeholder="0771234567"
-              value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Email
-            </label>
-            <input
-              type="email"
-              placeholder="amal@company.lk"
-              value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
-            />
-          </div>
+        {showForm && isAdmin && (
+          <form
+            onSubmit={handleAddRep}
+            className="bg-white p-5 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4"
+          >
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                ETF Number *
+              </label>
+              <input
+                required
+                placeholder="4521"
+                value={form.employee_code}
+                onChange={(e) =>
+                  setForm({ ...form, employee_code: e.target.value })
+                }
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Full Name *
+              </label>
+              <input
+                required
+                placeholder="Amal Fernando"
+                value={form.full_name}
+                onChange={(e) =>
+                  setForm({ ...form, full_name: e.target.value })
+                }
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Phone
+              </label>
+              <input
+                placeholder="0771234567"
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                4-Digit PIN
+              </label>
+              <input
+                placeholder="1234"
+                value={form.pin}
+                onChange={(e) => setForm({ ...form, pin: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+            </div>
+            <div className="flex items-end gap-2">
+              <button
+                type="submit"
+                className="w-full px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium"
+              >
+                Save Rep
+              </button>
+            </div>
+          </form>
+        )}
 
-          <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowForm(false)}
-              className="px-4 py-2 rounded-lg border border-slate-200 text-sm"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium"
-            >
-              Save Sales Rep
-            </button>
-          </div>
-        </form>
-      )}
-
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-              <tr>
-                <th className="px-4 py-3">ETF No</th>
-                <th className="px-4 py-3">Full Name</th>
-                <th className="px-4 py-3">Phone</th>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {reps.map((r) => (
-                <tr key={r.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 font-mono font-medium">
-                    {r.employee_code}
-                  </td>
-                  <td className="px-4 py-3 font-medium text-slate-900">
-                    {r.full_name}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">{r.phone ?? "-"}</td>
-                  <td className="px-4 py-3 text-slate-600">{r.email ?? "-"}</td>
-                  <td className="px-4 py-3">
-                    {r.is_active ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
-                        <UserCheck className="w-3 h-3" /> Active
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
-                        <UserX className="w-3 h-3" /> Pending / Inactive
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <button
-                      onClick={() => toggleActive(r)}
-                      className="text-xs font-medium text-blue-600 hover:underline"
-                    >
-                      {r.is_active ? "Deactivate" : "Approve / Activate"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {reps.length === 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
                 <tr>
-                  <td
-                    colSpan={6}
-                    className="px-4 py-8 text-center text-slate-500"
-                  >
-                    No sales reps found.
-                  </td>
+                  <th className="px-4 py-3">ETF No</th>
+                  <th className="px-4 py-3">Full Name</th>
+                  <th className="px-4 py-3">Phone</th>
+                  {isAdmin && <th className="px-4 py-3">PIN (Admin Only)</th>}
+                  <th className="px-4 py-3">Status</th>
+                  {isAdmin && <th className="px-4 py-3">Actions</th>}
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {reps.map((r) => {
+                  const showPin = Boolean(visiblePins[r.id]);
+                  return (
+                    <tr
+                      key={r.id}
+                      className={
+                        r.pin_reset_requested
+                          ? "bg-amber-50/70 hover:bg-amber-50"
+                          : "hover:bg-slate-50"
+                      }
+                    >
+                      <td className="px-4 py-3 font-mono font-medium">
+                        {r.employee_code}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-900">
+                          {r.full_name}
+                        </div>
+                        {r.pin_reset_requested && (
+                          <span className="inline-flex items-center gap-1 mt-0.5 text-[11px] font-semibold text-amber-700">
+                            <AlertTriangle className="w-3 h-3" />
+                            Forgot PIN Reset Requested!
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {r.phone ?? "-"}
+                      </td>
+                      {isAdmin && (
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs bg-slate-100 px-2 py-0.5 rounded">
+                              {r.pin
+                                ? showPin
+                                  ? r.pin
+                                  : "••••"
+                                : "Not set"}
+                            </span>
+                            {r.pin && (
+                              <button
+                                onClick={() =>
+                                  setVisiblePins((p) => ({
+                                    ...p,
+                                    [r.id]: !p[r.id],
+                                  }))
+                                }
+                                className="text-slate-500 hover:text-slate-900"
+                                title={showPin ? "Hide PIN" : "Show PIN"}
+                              >
+                                {showPin ? (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleResetPin(r)}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 hover:underline"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              Reset
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                      <td className="px-4 py-3">
+                        {r.is_active ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
+                            <UserCheck className="w-3 h-3" /> Active
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+                            <UserX className="w-3 h-3" /> Pending / Inactive
+                          </span>
+                        )}
+                      </td>
+                      {isAdmin && (
+                        <td className="px-4 py-3">
+                          <button
+                            onClick={() => toggleActive(r)}
+                            className="text-xs font-medium text-blue-600 hover:underline"
+                          >
+                            {r.is_active ? "Deactivate" : "Approve / Activate"}
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+                {reps.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={isAdmin ? 6 : 4}
+                      className="px-4 py-8 text-center text-slate-500"
+                    >
+                      No sales reps found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
+
+      {/* Admin-Only: Dashboard Sub-Users Management */}
+      {isAdmin && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Shield className="w-5 h-5 text-indigo-600" />
+                Dashboard Users (Admin & Sub-Users)
+              </h3>
+              <p className="text-xs text-slate-500">
+                Create Supervisor / Viewer accounts — only <strong>Admin</strong>{" "}
+                users can view/reset Rep PINs or manage users.
+              </p>
+            </div>
+            <button
+              onClick={() => setShowUserForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Dashboard User
+            </button>
+          </div>
+
+          {showUserForm && (
+            <form
+              onSubmit={handleAddDashUser}
+              className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
+            >
+              <input
+                required
+                placeholder="Username (e.g. manager1)"
+                value={userForm.username}
+                onChange={(e) =>
+                  setUserForm({ ...userForm, username: e.target.value })
+                }
+                className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+              <input
+                required
+                placeholder="Full Name"
+                value={userForm.full_name}
+                onChange={(e) =>
+                  setUserForm({ ...userForm, full_name: e.target.value })
+                }
+                className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+              <input
+                required
+                type="password"
+                placeholder="Password"
+                value={userForm.password}
+                onChange={(e) =>
+                  setUserForm({ ...userForm, password: e.target.value })
+                }
+                className="px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+              <select
+                value={userForm.role}
+                onChange={(e) =>
+                  setUserForm({
+                    ...userForm,
+                    role: e.target.value as "admin" | "viewer",
+                  })
+                }
+                className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"
+              >
+                <option value="viewer">Supervisor / Viewer</option>
+                <option value="admin">Admin (Full Access)</option>
+              </select>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium"
+              >
+                Create User
+              </button>
+            </form>
+          )}
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                <tr>
+                  <th className="px-4 py-3">Username</th>
+                  <th className="px-4 py-3">Full Name</th>
+                  <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dashUsers.map((u) => (
+                  <tr key={u.id}>
+                    <td className="px-4 py-3 font-mono font-medium">
+                      {u.username}
+                    </td>
+                    <td className="px-4 py-3">{u.full_name}</td>
+                    <td className="px-4 py-3 uppercase text-xs font-semibold">
+                      {u.role}
+                    </td>
+                    <td className="px-4 py-3">
+                      {u.is_active ? "Active" : "Disabled"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <button
+                        onClick={() => toggleUserActive(u)}
+                        className="text-xs text-blue-600 hover:underline"
+                      >
+                        {u.is_active ? "Disable" : "Enable"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {dashUsers.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="px-4 py-6 text-center text-xs text-slate-500"
+                    >
+                      No extra dashboard users created yet. (Master Admin login
+                      is always active.)
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
