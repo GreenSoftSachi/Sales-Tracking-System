@@ -51,8 +51,10 @@ export function Sidebar() {
     }
   }, []);
 
+  const isRepApp = pathname === "/rep" || pathname?.startsWith("/rep/");
+
   useEffect(() => {
-    if (pathname?.startsWith("/rep")) return;
+    if (isRepApp) return;
     loadNotifications();
 
     if (!isSupabaseConfigured) return;
@@ -68,9 +70,9 @@ export function Sidebar() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [pathname, loadNotifications]);
+  }, [isRepApp, loadNotifications]);
 
-  if (pathname?.startsWith("/rep")) {
+  if (isRepApp) {
     return null;
   }
 

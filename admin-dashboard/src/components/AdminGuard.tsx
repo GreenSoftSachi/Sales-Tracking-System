@@ -6,7 +6,7 @@ import { Lock } from "lucide-react";
 
 export function AdminGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isRepRoute = pathname?.startsWith("/rep");
+  const isRepRoute = pathname === "/rep" || pathname?.startsWith("/rep/");
 
   const [checking, setChecking] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
