@@ -74,6 +74,7 @@ create table if not exists public.rep_locations (
   accuracy_m double precision,
   battery_pct integer,
   is_on_duty boolean not null default false,
+  gps_enabled boolean not null default true,
   is_mock_location boolean not null default false,
   updated_at timestamptz not null default now()
 );
@@ -223,6 +224,7 @@ $$;
 alter table public.scans add column if not exists photo_url text;
 alter table public.rep_locations add column if not exists battery_pct integer;
 alter table public.rep_locations add column if not exists is_on_duty boolean not null default false;
+alter table public.rep_locations add column if not exists gps_enabled boolean not null default true;
 alter table public.attendance add column if not exists selfie_url text;
 
 -- Allow bank_transfer & pending in collections.method

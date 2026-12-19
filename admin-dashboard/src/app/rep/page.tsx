@@ -295,6 +295,13 @@ export default function RepMobileWebPage() {
 
     watchIdRef.current = navigator.geolocation.watchPosition(
       async (pos) => {
+        if (!gpsEnabled) {
+          supabase
+            .from("rep_locations")
+            .update({ gps_enabled: true })
+            .eq("rep_id", rep.id)
+            .then(() => {});
+        }
         setGpsEnabled(true);
         setGpsErrorMsg(null);
 
@@ -378,6 +385,14 @@ export default function RepMobileWebPage() {
       },
       (err) => {
         setGpsEnabled(false);
+        supabase
+          .from("rep_locations")
+          .update({
+            gps_enabled: false,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("rep_id", rep.id)
+          .then(() => {});
         setGpsErrorMsg(
           err.code === 1
             ? "Location permission denied. Enable Location in browser settings."

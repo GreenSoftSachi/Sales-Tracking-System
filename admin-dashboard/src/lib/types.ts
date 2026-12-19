@@ -84,6 +84,7 @@ export interface RepLocation {
   accuracy_m: number | null;
   battery_pct?: number | null;
   is_on_duty?: boolean;
+  gps_enabled?: boolean;
   is_mock_location: boolean;
   updated_at: string;
   reps?: Pick<Rep, "id" | "full_name" | "employee_code" | "phone">;

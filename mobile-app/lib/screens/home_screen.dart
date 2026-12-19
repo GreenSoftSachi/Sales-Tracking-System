@@ -87,9 +87,15 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (_) {}
 
-    _gpsServiceSub = Geolocator.getServiceStatusStream().listen((status) {
+    _gpsServiceSub = Geolocator.getServiceStatusStream().listen((status) async {
       final isOn = status == ServiceStatus.enabled;
       if (mounted) setState(() => _gpsEnabled = isOn);
+      try {
+        await Supabase.instance.client
+            .from('rep_locations')
+            .update({'gps_enabled': isOn, 'updated_at': DateTime.now().toUtc().toIso8601String()})
+            .eq('rep_id', widget.repId);
+      } catch (_) {}
       if (!isOn) {
         LocationService.getVerifiedPosition();
       }

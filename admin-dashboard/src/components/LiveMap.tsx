@@ -313,12 +313,16 @@ export function LiveMap({
         });
         const battText =
           loc.battery_pct != null ? ` • 🔋 ${loc.battery_pct}%` : "";
+        const gpsOffText =
+          loc.gps_enabled === false
+            ? '<br/><span style="color:#dc2626;font-weight:bold;">⚠️ GPS Turned OFF!</span>'
+            : "";
 
         marker.bindPopup(
           `<div style="font-size:12px;">
             <strong>👤 ${repName}</strong> (${repObj?.employee_code ?? "-"})<br/>
             Duty: ${isOnDuty ? '<span style="color:#059669;font-weight:700;">● Online (On Duty)</span>' : '<span style="color:#dc2626;font-weight:700;">● Offline (Off Duty)</span>'}${battText}<br/>
-            Last Ping: ${new Date(loc.updated_at).toLocaleString()}<br/>
+            Last Ping: ${new Date(loc.updated_at).toLocaleString()}${gpsOffText}<br/>
             ${isMock ? '<span style="color:#dc2626;font-weight:bold;">⚠️ Mock GPS Detected</span>' : "✅ Live GPS"}
           </div>`
         );

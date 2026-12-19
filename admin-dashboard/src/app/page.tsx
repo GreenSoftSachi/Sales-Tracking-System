@@ -409,6 +409,27 @@ export default function LiveMonitorPage() {
         </div>
       )}
 
+      {repLocations.some((l) => l.gps_enabled === false) && (
+        <div className="bg-rose-600 text-white rounded-xl p-3 text-xs space-y-1 shadow-sm">
+          <p className="font-bold flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4" />
+            GPS Turned OFF Alert!
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {repLocations
+              .filter((l) => l.gps_enabled === false)
+              .map((l) => (
+                <span
+                  key={l.rep_id}
+                  className="px-2 py-0.5 rounded bg-rose-800/80 border border-rose-300/40 font-semibold"
+                >
+                  {l.reps?.full_name ?? "Sales Rep"} turned OFF GPS!
+                </span>
+              ))}
+          </div>
+        </div>
+      )}
+
       {/* Compact KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
@@ -652,6 +673,11 @@ export default function LiveMonitorPage() {
                       >
                         {isOnline ? "● Online" : "● Offline"}
                       </span>
+                      {loc?.gps_enabled === false && (
+                        <span className="text-rose-600 font-bold">
+                          {" "}• ⚠ GPS OFF
+                        </span>
+                      )}
                       {loc?.battery_pct != null && (
                         <span> • 🔋{loc.battery_pct}%</span>
                       )}
